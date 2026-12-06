@@ -189,14 +189,17 @@ if [ -n "$PY_VERSION" ]; then
     if [ -n "$PYEXE" ] && [ -x "$PYEXE" ]; then
         PYSTDLIB=$("$PYEXE" -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')
         info "Python $PY_VERSION 标准库: $PYSTDLIB"
-        mkdir -p "$PREFIX/lib/python$PY_VERSION"
-        cp -a "$PYSTDLIB"/. "$PREFIX/lib/python$PY_VERSION/" 2>/dev/null || true
-        rm -rf "$PREFIX/lib/python$PY_VERSION/test"
-        find "$PREFIX/lib/python$PY_VERSION" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
-        if [ ! -d "$PREFIX/lib/python$PY_VERSION/encodings" ]; then
+        bundled_stdlib="$PREFIX/lib/python$PY_VERSION"
+        mkdir -p "$bundled_stdlib"
+        cp -a "$PYSTDLIB"/. "$bundled_stdlib/"
+        # Omit the build host's site hook and Python's development linker alias.
+        rm -f -- "$bundled_stdlib/sitecustomize.py" "$bundled_stdlib"/config-*/libpython"$PY_VERSION".so
+        rm -rf "$bundled_stdlib/test"
+        find "$bundled_stdlib" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
+        if [ ! -d "$bundled_stdlib/encodings" ]; then
             die "Python $PY_VERSION 标准库未正确打包 (源 $PYSTDLIB)"
         fi
-        info "已打包，大小: $(du -sh "$PREFIX/lib/python$PY_VERSION" | cut -f1)"
+        info "已打包，大小: $(du -sh "$bundled_stdlib" | cut -f1)"
     else
         warn "找不到 python$PY_VERSION 解释器，跳过标准库打包"
     fi
@@ -294,11 +297,15 @@ while read -r target; do
             continue
         fi
 
-        cp -a "$dep" "$PREFIX/lib/" 2>/dev/null || continue
-        # Bring the SONAME symlink family along (libusb-1.0.so.0 -> .0.4.0).
-        for link in "$(dirname "$dep")"/${base%%.so*}.so*; do
-            [ -L "$link" ] || continue
-            cp -a "$link" "$PREFIX/lib/" 2>/dev/null || true
+        real="$(realpath -e -- "$dep")"
+        real_base="${real##*/}"
+        cp -a --remove-destination -- "$real" "$PREFIX/lib/"
+        # Recreate aliases for this ELF using targets relative to the bundle.
+        for link in "$(dirname "$dep")"/"${base%%.so*}".so*; do
+            [ -L "$link" ] && [ "$link" -ef "$real" ] || continue
+            link_name="${link##*/}"
+            [ "$link_name" != "$real_base" ] || continue
+            ln -sfnT -- "$real_base" "$PREFIX/lib/$link_name"
         done
         info "  + $base"
         bundled=$((bundled + 1))

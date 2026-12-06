@@ -443,6 +443,20 @@ jobs:
           test -x "$PREFIX/bin/PXView"
           test -f "$PREFIX/uninstall.sh"
 
+          # Host libraries can hide dangling links from ldd.
+          find "$PREFIX/lib" -type l -print0 | (
+            invalid_links=0
+            while IFS= read -r -d '' link; do
+              destination=$(readlink -- "$link")
+              if [[ "$destination" == /* ]] ||
+                 ! target=$(realpath -e -- "$link") || [[ "$target" != "$PREFIX/"* ]]; then
+                printf 'FAIL: invalid bundled link: %s -> %s\n' "$link" "$destination" >&2
+                invalid_links=1
+              fi
+            done
+            (( invalid_links == 0 ))
+          )
+
           # The installed binaries must resolve their bundled libraries through
           # RUNPATH -- no LD_LIBRARY_PATH wrapper anywhere. An exported
           # LD_LIBRARY_PATH is what mixed bundled and system libraries inside
