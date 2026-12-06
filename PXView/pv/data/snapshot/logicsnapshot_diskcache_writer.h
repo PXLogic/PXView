@@ -75,8 +75,11 @@ public:
     // CROSS interleave block (0 = 8). Ignored for SPLIT. It MUST be carried
     // through AsyncPayload — the worker rebuilds a fresh sr_datafeed_logic
     // from the queued bytes and would otherwise pass a stack-garbage width.
+    // `unitsize` = bytes per sample as the device reported it. Defaults to 0
+    // ("unknown") so existing call sites keep compiling; the worker then falls
+    // back to ceil(enabled_channels / 8).
     void enqueue(const uint8_t *data, uint64_t length, int format,
-                 uint16_t block_bytes);
+                 uint16_t block_bytes, uint16_t unitsize = 0);
 
     // ---- mmap slot state ----
     bool is_mmap_slot_fresh(uint16_t channel, uint64_t global_block_seq) const;
@@ -118,6 +121,12 @@ private:
         uint64_t length = 0;
         int format = 0;  // LA_SPLIT_DATA or LA_CROSS_DATA
         uint16_t block_bytes = 0;  // CROSS: bytes per channel per block (0 = 8)
+        // SPLIT: bytes per SAMPLE as the device sends them. Must travel
+        // with the payload — the worker rebuilds sr_datafeed_logic and
+        // cannot re-derive it from the ENABLED channel count (see the
+        // ROOT-CAUSE FIX note in the worker). 0 = unknown, let the
+        // worker fall back to ceil(channels/8).
+        uint16_t unitsize = 0;
 
         const uint8_t *data() const { return slot ? slot : heap.data(); }
         uint8_t *data() { return slot ? slot : heap.data(); }

@@ -200,7 +200,8 @@ void LogicSnapshotDiskCacheWriter::SlotPool::release(uint8_t *slot)
 // ----------------------------------------------------------------------------
 
 void LogicSnapshotDiskCacheWriter::enqueue(const uint8_t *data, uint64_t length,
-                                            int format, uint16_t block_bytes)
+                                            int format, uint16_t block_bytes,
+                                            uint16_t unitsize)
 {
     if (length == 0) return;
 
@@ -208,6 +209,7 @@ void LogicSnapshotDiskCacheWriter::enqueue(const uint8_t *data, uint64_t length,
     payload.length = length;
     payload.format = format;
     payload.block_bytes = block_bytes;
+    payload.unitsize = unitsize;
 
     std::unique_lock<std::mutex> lock(_async_mutex);
 
@@ -427,10 +429,35 @@ void LogicSnapshotDiskCacheWriter::async_write_worker()
             // unitsize unused for CROSS path; set to 1 to avoid div-by-zero.
             logic.unitsize = 1;
         } else {
-            // Sample-interleaved: unitsize = bytes per sample group, derived
-            // from the snapshot's channel count. _channel_num stays on
-            // Snapshot (base) — friend access through _owner.
-            logic.unitsize = static_cast<uint16_t>(((_owner->_channel_num + 7) / 8));
+            // Sample-interleaved: unitsize = BYTES PER SAMPLE as the device
+            // actually sends them, which is NOT derivable from the number of
+            // ENABLED channels.
+            //
+            // ROOT-CAUSE FIX (v1.6.8 "samples read back as 0x55" /
+            // "glitch filter finds millions of 1-sample pulses"):
+            // this line used to recompute
+            //     unitsize = ceil(_channel_num / 8)
+            // from the count of channels the snapshot has enabled. With the
+            // CH32H417 in 16-channel mode the device sends 2 BYTES PER SAMPLE
+            // (sample_width = SAMPLE_WIDTH_16BIT), while a capture that only
+            // enables D0/D1 gives _channel_num = 2 -> unitsize = 1. The
+            // payload was then deinterleaved one byte per sample, so every
+            // second "sample" was really the upper byte of the previous
+            // sample: the stored bit pattern came out as 0x55… (keep every
+            // other sample) and the sample count doubled, which also halved
+            // the apparent sample rate and doubled the displayed period.
+            // The glitch filter then saw a 1-sample pulse on every second
+            // sample (millions of them), wrote its edits, and the waveform
+            // "turned into 0x55" exactly as reported.
+            //
+            // The driver already reports the correct value in
+            // sr_datafeed_logic.unitsize; the async queue must carry it
+            // through verbatim instead of second-guessing it. A zero value
+            // (driver predating the field) falls back to the old derivation.
+            logic.unitsize = payload.unitsize;
+            if (logic.unitsize == 0)
+                logic.unitsize =
+                    static_cast<uint16_t>(((_owner->_channel_num + 7) / 8));
         }
 
         auto start = std::chrono::steady_clock::now();

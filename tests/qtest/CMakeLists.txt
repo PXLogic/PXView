@@ -489,6 +489,25 @@ target_include_directories(test_logic_snapshot_raw PRIVATE
     ${CMAKE_SOURCE_DIR}/common
 )
 
+# ==== 实时采集逐样本一致性回归 (v1.6.8 "滤毛刺后变 0x55 交替" 现场 bug) ====
+# 按设备真实节奏(65536 样本/包、跨未写满的 leaf block)分包喂入 LA_SPLIT_DATA,
+# 采集结束后回读并断言 mem[s] == src[s]。依赖链同 test_logic_snapshot_raw。
+pv_add_qtest(test_logic_snapshot_live_fill
+    data/test_logic_snapshot_live_fill.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/snapshot.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot_diskcache_writer.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/base/perf.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot_glitch_filter.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot_pattern_search.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot_edge_scan.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/cache/mmap_allocator.cpp
+)
+target_include_directories(test_logic_snapshot_live_fill PRIVATE
+    ${CMAKE_SOURCE_DIR}/libsigrok/include
+    ${CMAKE_SOURCE_DIR}/common
+)
+
 # ==== LogicSnapshot 查询原语对拍 (B5: get_samples / nxt/pre edge / display edges) ====
 # 依赖链同 test_logic_snapshot_raw。
 pv_add_qtest(test_logic_snapshot_query
