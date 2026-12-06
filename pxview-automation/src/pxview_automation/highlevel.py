@@ -150,7 +150,7 @@ class PXView:
         Returns:
             Device dict, or None if no matching device is found.
         """
-        devices = self._client.get_devices()
+        devices = self._client.get_devices(include_simulation_devices=True if demo else None)
         for d in devices:
             if demo and not d.get("is_demo"):
                 continue
@@ -175,7 +175,7 @@ class PXView:
 
     def capture(
         self,
-        device_id: str,
+        device_id: Optional[str],
         *,
         channels: Optional[List[int]] = None,
         analog_channels: Optional[List[int]] = None,
@@ -233,18 +233,16 @@ class PXView:
         elif sample_count is not None:
             cap_cfg["manualCaptureMode"] = {"sampleCount": sample_count}
 
-        # Build trigger configuration
-        if trigger_channel is not None and trigger_type is not None:
-            cap_cfg["digitalCaptureMode"] = {
-                "triggerChannelIndex": trigger_channel,
-                "triggerType": trigger_type,
-            }
+        if trigger_channel is not None or trigger_type is not None:
+            raise ConfigError(
+                "Configure triggers separately with McpClient.configure_trigger"
+            )
 
-        # Start capture
         self._client.start_capture(
             device_id=device_id,
             logic_device_configuration=logic_cfg if logic_cfg else None,
             capture_configuration=cap_cfg if cap_cfg else None,
+            instant=instant,
         )
 
         if not wait:
@@ -498,7 +496,7 @@ class PXView:
 
         # Capture and wait
         self.capture(
-            device_id,
+            None,
             channels=channels,
             sample_rate=sample_rate,
             duration_s=duration_s,

@@ -1,6 +1,6 @@
 """Low-level MCP client for PXView.
 
-This module wraps all 46 MCP tools exposed by PXView's JSON-RPC 2.0
+This module wraps MCP tools exposed by PXView's JSON-RPC 2.0
 over HTTP API on port 10110.  It provides automatic JSON-RPC
 encapsulation/parsing, error detection, retry logic, SSE stream
 parsing, and base64 sample decoding.
@@ -32,7 +32,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 
 from ._utils import to_windows_path
-from .exceptions import McpConnectionError, McpError
+from .exceptions import ConfigError, McpConnectionError, McpError
 from .types import (
     AppInfo,
     CaptureStatus,
@@ -196,7 +196,7 @@ class McpClient:
         last_err: Optional[Exception] = None
         reconnected = False
 
-        for attempt in range(self.max_retries):
+        for attempt in range(max(1, self.max_retries)):
             try:
                 req = urllib.request.Request(
                     self.url,
@@ -358,7 +358,7 @@ class McpClient:
         """Dump the server's tool schemas to a JSON file.
 
         This extracts the schema from the MCP ``tools/list`` response
-        (the single source of truth — ``tool_schemas.inc`` in the
+        (the single source of truth — ``mcp_tool_registry.cpp`` in the
         PXView C++ code) and writes it as a standalone JSON document.
 
         This replaces a hand-maintained static schema file: instead
@@ -388,7 +388,7 @@ class McpClient:
             "description": (
                 "Auto-generated from the running PXView server's "
                 "tools/list response. Source of truth: "
-                "PXView/pv/api/tool_schemas.inc"
+                "PXView/pv/mcp/mcp_tool_registry.cpp"
             ),
             "version": __import__("pxview_automation").__version__,
             "protocolVersion": "2025-03-26",
@@ -594,10 +594,10 @@ class McpClient:
             args.update(logic_device_configuration)
         # Convert capture_configuration from nested format to flat params.
         # Nested: {"timedCaptureMode": {"durationSeconds": 0.5}}
-        # Flat:   {"captureMode": "timed", "durationSeconds": 0.5}
+        # Flat:   {"captureMode": "single", "durationSeconds": 0.5}
         if capture_configuration is not None:
             if "timedCaptureMode" in capture_configuration:
-                args["captureMode"] = "timed"
+                args["captureMode"] = "single"
                 timed = capture_configuration["timedCaptureMode"]
                 if isinstance(timed, dict) and "durationSeconds" in timed:
                     args["durationSeconds"] = timed["durationSeconds"]
@@ -607,11 +607,19 @@ class McpClient:
                 if isinstance(manual, dict) and "sampleCount" in manual:
                     args["sampleCount"] = manual["sampleCount"]
             elif "streamCaptureMode" in capture_configuration:
-                args["captureMode"] = "stream"
+                args["channelMode"] = "Stream"
+                args["captureMode"] = "single"
+            elif "digitalCaptureMode" in capture_configuration:
+                raise ConfigError("Configure digital triggers separately with configure_trigger before start_capture")
             else:
                 # Unknown format — flatten as-is
                 args.update(capture_configuration)
         args.update(extra)
+        if args.get("captureMode") == "timed":
+            args["captureMode"] = "single"
+        elif args.get("captureMode") == "stream":
+            args["captureMode"] = "single"
+            args["channelMode"] = "Stream"
         return self._call_tool("start_capture", args, timeout=timeout)
 
     def stop_capture(self, timeout: Optional[float] = None) -> Any:
@@ -1191,7 +1199,7 @@ class McpClient:
         Raises:
             McpError: if no demo device is found.
         """
-        devices = self.get_devices()
+        devices = self.get_devices(include_simulation_devices=True)
         for d in devices:
             if d.get("is_demo"):
                 return d
@@ -1231,6 +1239,18 @@ class McpClient:
             raise
 
     # ---- 17. Cursors (4 tools) ----
+
+    def configure_cursors(self, action: str = "get",
+                          sample_pos: Optional[int] = None,
+                          index: Optional[int] = None,
+                          timeout: Optional[float] = None) -> Any:
+        """Manage waveform cursors using get/add/remove/clear."""
+        args: Dict[str, Any] = {"action": action}
+        if sample_pos is not None:
+            args["samplePos"] = sample_pos
+        if index is not None:
+            args["index"] = index
+        return self._call_tool("configure_cursors", args, timeout=timeout)
 
     def get_cursors(self, timeout: Optional[float] = None) -> List[dict]:
         """Get all cursor positions.

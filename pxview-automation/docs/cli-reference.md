@@ -1,233 +1,199 @@
-# CLI 参考
+# CLI 完整命令参考
+
+CLI 命令由 pxview-automation 提供。先启动 PXView 的 MCP 服务，再执行命令。全局选项必须位于子命令之前。
 
 ## 全局选项
 
-所有子命令共享以下选项（放在子命令之前）：
+| 选项 | 说明 |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--host` | MCP server host (default: 127.0.0.1) |
+| `--port` | MCP server port (default: 10110) |
+| `--timeout` | HTTP timeout in seconds |
+| `--json` | Output raw JSON (for scripting) |
+| `--auto-start` | Auto-start PXView --headless if server is not reachable |
+| `--exe` | Path to PXView executable (for --auto-start) |
 
-```
---host HOST         MCP 服务器地址（默认 127.0.0.1）
---port PORT         MCP 服务器端口（默认 10110）
---timeout SECS      HTTP 超时秒数（默认 60）
---json              输出原始 JSON（方便脚本处理）
---auto-start        如果服务器不可达，自动启动 PXView --headless
---exe PATH          PXView 可执行文件路径（配合 --auto-start）
-```
+## 常用命令
 
-## 子命令
+先查询设备 ID，以下 1 仅为示例，请替换为列表返回的实际 ID。
 
-### list-devices
-
-列出所有连接的设备。
-
-```bash
+```powershell
 pxview-cli list-devices
-pxview-cli --json list-devices
-```
-
-输出示例：
-```
-ID                              Driver          Name                      Type
-------------------------------------------------------------------------------
-demo                            demo            Demo Device               demo
-fx2lafw:usb:0x0925:0x3881      fx2lafw         LA1010                    hardware
-```
-
-### scan
-
-热插拔扫描，返回更新后的设备列表。
-
-```bash
-pxview-cli scan
-```
-
-### channels
-
-列出当前设备的通道。
-
-```bash
-pxview-cli channels
-```
-
-### capture
-
-执行采集。
-
-```bash
-pxview-cli capture \
-    --device demo \
-    --channels 0,1,2,3 \
-    --rate 1M \
-    --time 2s \
-    --threshold 1.8
-```
-
-参数：
-- `--device` (必填)：设备 ID
-- `--channels`：数字通道列表，如 `0,1,2-4`
-- `--analog-channels`：模拟通道列表
-- `--rate`：采样率，支持后缀 `K`/`M`/`G`，如 `1M` = 1000000
-- `--time`：采集时长，如 `1s`/`500ms`/`2m`
-- `--samples`：采样数（与 `--time` 二选一）
-- `--threshold`：数字阈值电压
-- `--trigger`：触发设置，格式 `通道:类型`，如 `0:rising`/`1:falling`/`0:pulse_high`
-- `--no-wait`：不等待采集完成
-
-### decode
-
-添加协议解码器。
-
-```bash
-pxview-cli decode \
-    --protocol i2c \
-    --channel-map scl=0 \
-    --channel-map sda=1
-
-pxview-cli decode \
-    --protocol uart \
-    --channel-map rx=0 \
-    --option baudrate=115200
-```
-
-参数：
-- `--protocol` (必填)：解码器名称，如 `i2c`/`spi`/`uart`
-- `--device`：设备 ID（headless 模式下需要）
-- `--channel-map`：通道映射，可多次指定，格式 `名称=索引`
-- `--option`：解码器选项，可多次指定，格式 `键=值`
-
-### results
-
-获取解码结果。
-
-```bash
-pxview-cli results --analyzer-id 1:1
-pxview-cli results --analyzer-id 1:1 --max 100
-```
-
-### export
-
-导出原始采集数据。
-
-```bash
-pxview-cli export --format csv --dir ./output
-pxview-cli export --format vcd --dir ./output --digital-channels 0,1
-```
-
-参数：
-- `--format`：`csv`/`binary`/`vcd`/`hex`/`bits`（默认 csv）
-- `--dir` (必填)：输出目录
-- `--digital-channels`：要导出的数字通道
-- `--analog-channels`：要导出的模拟通道
-
-### export-table
-
-将解码结果导出为 CSV 表格。
-
-```bash
-pxview-cli export-table --out decoded.csv
-pxview-cli export-table --analyzer-id 1:1 --out i2c.csv
-```
-
-### samples
-
-读取原始样本。
-
-```bash
-# 逻辑通道，十六进制输出
-pxview-cli samples --channel 0 --start 0 --count 100 --type logic --format hex
-
-# 模拟通道
-pxview-cli samples --channel 0 --start 0 --count 1000 --type analog
-
-# DSO 通道
-pxview-cli samples --channel 0 --start 0 --count 100 --type dso
-```
-
-参数：
-- `--channel` (必填)：通道索引
-- `--start`：起始样本索引（默认 0）
-- `--count`：读取数量（默认到末尾）
-- `--type`：`logic`/`analog`/`dso`（默认 logic）
-- `--format`：`hex`/`bin`/`dec`（默认 hex，仅 logic 类型）
-
-### status
-
-获取当前采集状态。
-
-```bash
+pxview-cli capture --device 1 --channels 0,1 --rate 1M --time 1s
 pxview-cli status
+pxview-cli export --format csv --dir ./output --digital-channels 0,1
+pxview-cli dump-schema --out mcp-schema.json
 ```
 
-### save
+触发器请通过 MCP configure_trigger 预先配置；当前 CLI 的 --trigger 旧式参数会报出配置错误，不会静默生效。采集与导出命令应连接同一个运行中的服务。
 
-保存当前采集到 .pxc 文件。
+## list-devices
 
-```bash
-pxview-cli save --out capture.pxc
+```text
+usage: pxview-cli list-devices [-h]
 ```
 
-### load
+## scan
 
-从 .pxc 文件加载采集。
-
-```bash
-pxview-cli load --file capture.pxc
+```text
+usage: pxview-cli scan [-h]
 ```
 
-### run
+## channels
 
-一站式命令：采集 + 解码 + 导出。
-
-```bash
-pxview-cli run \
-    --device demo \
-    --channels 0,1 \
-    --rate 1M \
-    --time 1s \
-    --protocol i2c \
-    --channel-map scl=0 \
-    --channel-map sda=1 \
-    --export csv:./output \
-    --export vcd:./vcd_output
+```text
+usage: pxview-cli channels [-h]
 ```
 
-参数：
-- `--device` (必填)：设备 ID
-- `--channels`：数字通道
-- `--rate`：采样率
-- `--time`：采集时长
-- `--samples`：采样数
-- `--protocol`：解码器名称
-- `--channel-map`：通道映射（可多次指定）
-- `--option`：解码器选项（可多次指定）
-- `--export`：导出规格 `格式:路径`（可多次指定）
+## capture
 
-### list-decoders
-
-列出所有可用的协议解码器。
-
-```bash
-pxview-cli list-decoders
+```text
+usage: pxview-cli capture [-h] --device DEVICE [--channels CHANNELS]
+                          [--analog-channels ANALOG_CHANNELS] [--rate RATE]
+                          [--time TIME] [--samples SAMPLES]
+                          [--threshold THRESHOLD] [--trigger TRIGGER]
+                          [--no-wait]
 ```
 
-## 自动启动 PXView
+| 参数 | 说明 |
+|---|---|
+| `--device` | Device ID (required) |
+| `--channels` | Digital channels (e.g. 0,1,2-4) |
+| `--analog-channels` | Analog channels |
+| `--rate` | Sample rate in Hz (e.g. 1M, 100K) |
+| `--time` | Capture duration (e.g. 1s, 500ms) |
+| `--samples` | Sample count |
+| `--threshold` | Threshold voltage |
+| `--trigger` | Trigger spec: channel:type (e.g. 0:rising) |
+| `--no-wait` | Don't wait for completion |
 
-如果 PXView 没有在运行，可以使用 `--auto-start` 自动启动：
+## decode
 
-```bash
-pxview-cli --auto-start --exe "C:/PXView/PXView.exe" list-devices
+```text
+usage: pxview-cli decode [-h] --protocol PROTOCOL [--device DEVICE]
+                         [--channel-map CHANNEL_MAP] [--option OPTION]
 ```
 
-如果不指定 `--exe`，会搜索以下位置：
-1. `PATH` 环境变量
-2. `C:\Program Files\PXView\PXView.exe`
-3. `C:\Program Files (x86)\PXView\PXView.exe`
-4. `C:\PXView\PXView.exe`
-5. `D:\PXView\PXView.exe`
+| 参数 | 说明 |
+|---|---|
+| `--protocol` | Decoder name (e.g. i2c, spi, uart) (required) |
+| `--device` | Device ID (for headless mode) |
+| `--channel-map` | Channel mapping: name=index (e.g. --channel-map scl=0 --channel-map sda=1) |
+| `--option` | Decoder option: key=value (e.g. --option baudrate=115200) |
 
-## JSON 输出
+## results
 
-所有命令支持 `--json` 选项，输出格式化的 JSON：
-
-```bash
-pxview-cli --json list-devices | jq '.[0].id'
+```text
+usage: pxview-cli results [-h] --analyzer-id ANALYZER_ID [--max MAX]
 ```
+
+| 参数 | 说明 |
+|---|---|
+| `--analyzer-id` | Analyzer instance ID (required) |
+| `--max` | Max annotations |
+
+## export
+
+```text
+usage: pxview-cli export [-h] [--format {csv,binary,vcd,hex,bits}] --dir DIR
+                         [--digital-channels DIGITAL_CHANNELS]
+                         [--analog-channels ANALOG_CHANNELS]
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--format` |  |
+| `--dir` | Output directory (required) |
+| `--digital-channels` | Digital channels to export |
+| `--analog-channels` | Analog channels to export |
+
+## export-table
+
+```text
+usage: pxview-cli export-table [-h] [--analyzer-id ANALYZER_ID] --out OUT
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--analyzer-id` | Specific analyzer (default: all) |
+| `--out` | Output CSV file path (required) |
+
+## samples
+
+```text
+usage: pxview-cli samples [-h] --channel CHANNEL [--start START]
+                          [--count COUNT] [--type {logic,analog,dso}]
+                          [--format {hex,bin,dec}]
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--channel` | Channel index (required) |
+| `--start` | Start sample index |
+| `--count` | Number of samples |
+| `--type` | Sample type |
+| `--format` | Output format |
+
+## status
+
+```text
+usage: pxview-cli status [-h]
+```
+
+## save
+
+```text
+usage: pxview-cli save [-h] --out OUT
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--out` | Output .pxc file path (required) |
+
+## load
+
+```text
+usage: pxview-cli load [-h] --file FILE
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--file` | Input .pxc file path (required) |
+
+## run
+
+```text
+usage: pxview-cli run [-h] --device DEVICE [--channels CHANNELS] [--rate RATE]
+                      [--time TIME] [--samples SAMPLES] [--protocol PROTOCOL]
+                      [--channel-map CHANNEL_MAP] [--option OPTION]
+                      [--export EXPORT]
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--device` | Device ID (required) |
+| `--channels` | Digital channels |
+| `--rate` | Sample rate |
+| `--time` | Capture duration |
+| `--samples` | Sample count |
+| `--protocol` | Decoder protocol |
+| `--channel-map` | Channel mapping: name=index |
+| `--option` | Decoder option: key=value |
+| `--export` | Export spec: format:path (e.g. csv:./output) |
+
+## list-decoders
+
+```text
+usage: pxview-cli list-decoders [-h]
+```
+
+## dump-schema
+
+```text
+usage: pxview-cli dump-schema [-h] [--out OUT]
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--out` | Output JSON file |
