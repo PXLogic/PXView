@@ -507,8 +507,17 @@ void DeviceAgent::session_thread_proc()
             _session_thread_cv.wait(lk, [this]() {
                 return _session_worker_exit || _session_start_requested;
             });
-            if (_session_worker_exit)
+            if (_session_worker_exit) {
+                // 上一轮若还没收尾（停止后 300 ms 内又关设备），这里先等它
+                // 回到命令循环再退出：sr_session_stop()/destroy() 不能在会话
+                // 仍运行时调用。有界等待，不推事件循环（sr_session_run() 的
+                // 主循环只能由它自己退出）。
+                if (_session_run_active)
+                    _session_thread_cv.wait_for(lk,
+                            std::chrono::milliseconds(500),
+                            [this]() { return !_session_run_active; });
                 break;
+            }
 
             _session_start_requested = false;
             _session_start_result_ready = false;
@@ -546,7 +555,10 @@ void DeviceAgent::session_thread_proc()
             sr_session_run(session);
         }
 
-        if (start_ok && callback)
+        // 只通知“确实开始过”的那一轮。sr_session_start() 失败时应用本身
+        // 已经拿到失败结果，再补一次 DeviceSessionStopped 会把上一轮遗留
+        // 的采集完成标志提前置位，导致下一次采集的“等采集完成”假完成。
+        if (start_ok && drv && callback)
             callback->DeviceSessionStopped();
 
         if (PXV_VERBOSE_REPEAT_LOG)
@@ -573,8 +585,20 @@ void DeviceAgent::stop_session_thread()
         _session_start_requested = false;
     }
     _session_thread_cv.notify_all();
-    if (_session_thread.joinable())
+
+    // 退出请求会被上一轮的收尾延后（见 session_thread_proc 里的
+    // _session_run_active 分支），有界等待，绝不让 UI 线程无限期挂住。
+    if (_session_thread.joinable()) {
+        if (std::this_thread::get_id() == _session_thread.get_id()) {
+            // 由 worker 自己（停止回调链）调用：不能 join 自己，但必须把
+            // 退出标志收回，否则 worker 下一轮被唤醒会直接 break，
+            // 之后再也无法开始采集。
+            std::lock_guard<std::mutex> lk(_session_thread_mutex);
+            _session_worker_exit = false;
+            return;
+        }
         _session_thread.join();
+    }
 
     std::lock_guard<std::mutex> lk(_session_thread_mutex);
     _session_worker_exit = false;

@@ -367,7 +367,10 @@ public:
 
   // --- Phase 3: reset capture state before starting a new capture ---
   void reset_capture_complete() {
+    // 先丢弃上一轮遗留的 set_result()，再把 _is_working 置回 true：
+    // 反过来会让 wait_for_capture_complete() 的快路径读到过期的“已完成”。
     _capture_complete_state.reset();
+    _is_working.store(true, std::memory_order_release);
   }
 
 private:
