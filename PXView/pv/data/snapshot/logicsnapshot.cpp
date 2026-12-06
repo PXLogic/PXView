@@ -703,8 +703,22 @@ void LogicSnapshot::append_payload(const sr_datafeed_logic &logic) {
   //     to the async worker which calls append_payload_impl.
   // The async worker preserves format and does the actual chunk-tree write
   // under _mutex, with 256MB backpressure between feed thread and disk write.
+  // unitsize 的唯一解析点（见下方注释）：CROSS 格式用不到它，SPLIT 格式
+  // 必须由设备上报值决定，不能按启用通道数推导——CH32H417 的 16 通道模式
+  // 每个样本固定 2 字节，只启用 D0/D1 时推导会得出 1，于是每 2 字节被当成
+  // 2 个样本，波形变成 0x55 交替、样本数翻倍、周期变 2 倍。
+  uint16_t unitsize = logic.unitsize;
+  if (logic.format != LA_CROSS_DATA && unitsize == 0) {
+    static std::atomic<bool> zero_us_warned{false};
+    if (!zero_us_warned.exchange(true))
+      pxv_err("append_payload: driver reported unitsize=0 for a SPLIT "
+              "payload; dropping it instead of guessing from enabled "
+              "channel count (that guess caused the 0x55 waveform bug)");
+    return;
+  }
+
   _disk_cache_writer->enqueue(reinterpret_cast<const uint8_t*>(logic.data), logic.length,
-                              logic.format, logic.block_bytes, logic.unitsize);
+                              logic.format, logic.block_bytes, unitsize);
 }
 
 bool LogicSnapshot::is_mmap_slot_fresh(uint16_t channel, uint64_t global_block_seq) const {
@@ -788,8 +802,17 @@ void LogicSnapshot::append_payload_impl(const sr_datafeed_logic &logic) {
 
   if (logic.length == 0) return;
 
-  uint64_t unitsize = logic.unitsize;
-  if (unitsize == 0) unitsize = (_channel_num + 7) / 8;
+  // unitsize 由 LogicSnapshot::append_payload() 单点解析，到这里必然 > 0
+  // （缺失时那里已经告警并丢弃）。这里不再保留任何“按启用通道数推导”的
+  // 回退：那条公式正是 0x55 交替 bug 的根源，留着就等于给 bug 留后门。
+  const uint64_t unitsize = logic.unitsize;
+  if (unitsize == 0) {
+    static std::atomic<bool> zero_us_warned{false};
+    if (!zero_us_warned.exchange(true))
+      pxv_err("append_payload_impl: unitsize == 0 reached the writer "
+              "(append_payload must resolve it); dropping payloads");
+    return;
+  }
   uint64_t num_samples = logic.length / unitsize;
 
   if (num_samples == 0) return;
