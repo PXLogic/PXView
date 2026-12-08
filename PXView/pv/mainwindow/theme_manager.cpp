@@ -235,6 +235,7 @@ void MainWindowThemeManager::setupRibbonCategories() {
   // Help category
   _wnd->title_bar()->addAction(_wnd->category_help_index(), _wnd->logo_bar()->_about);
   _wnd->title_bar()->addAction(_wnd->category_help_index(), _wnd->logo_bar()->_manual);
+  _wnd->title_bar()->addAction(_wnd->category_help_index(), _wnd->logo_bar()->_developer_manual);
   _wnd->title_bar()->addAction(_wnd->category_help_index(), _wnd->logo_bar()->_issue);
   _wnd->title_bar()->addAction(_wnd->category_help_index(), _wnd->logo_bar()->_update);
   // 固件升级（CH32H417）：放在「帮助」里，复用「更新」的图标（/update.svg）。

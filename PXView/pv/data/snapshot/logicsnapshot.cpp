@@ -704,7 +704,7 @@ void LogicSnapshot::append_payload(const sr_datafeed_logic &logic) {
   // The async worker preserves format and does the actual chunk-tree write
   // under _mutex, with 256MB backpressure between feed thread and disk write.
   _disk_cache_writer->enqueue(reinterpret_cast<const uint8_t*>(logic.data), logic.length,
-                              logic.format, logic.block_bytes);
+                              logic.format, logic.block_bytes, logic.unitsize);
 }
 
 bool LogicSnapshot::is_mmap_slot_fresh(uint16_t channel, uint64_t global_block_seq) const {
@@ -771,6 +771,20 @@ void LogicSnapshot::append_payload_impl(const sr_datafeed_logic &logic) {
 
   assert(logic.data);
   assert(_channel_num > 0);
+
+  // assert() 在 Release 构建中是空操作，而数据记录仪（Analog）模式下可以
+  // 没有任何数字通道启用：此时 _channel_num 为 0、_ch_data 为空，驱动侧却
+  // 仍会持续送来 PRV 格式的 logic 包，下面的 _ch_data[0].size() 就对空容器
+  // 取下标（UB），实测解引用 nullptr 直接 SIGSEGV。
+  // 与 append_cross_payload() 已有的 _channel_num == 0 保护保持对称，只告警一次。
+  if (_channel_num == 0) {
+    static std::atomic<bool> no_ch_warned{false};
+    if (!no_ch_warned.exchange(true))
+      pxv_warn("append_payload_impl: no enabled logic channel in snapshot, "
+               "dropping logic payloads (%llu bytes/packet)",
+               (unsigned long long)logic.length);
+    return;
+  }
 
   if (logic.length == 0) return;
 
@@ -884,11 +898,18 @@ void LogicSnapshot::append_payload_impl(const sr_datafeed_logic &logic) {
   // Per-channel source extraction context: sample-interleaved input means
   // sample s channel ch bit = src[s*unitsize + ch/8] bit (ch%8). Precompute
   // byte_pos/bit_mask to avoid recomputing in every phase loop.
+  // The device packs samples by PHYSICAL channel number, not by the position
+  // of the enabled channel in _ch_data. With D0+D1 enabled the two coincide,
+  // but with (say) D0+D9 they do not: D9 must read bit 1 of byte 1, not bit 1
+  // of byte 0. _ch_index[order] holds the physical channel index recorded in
+  // first_payload().
   struct ChannelCtx { uint8_t byte_pos; uint8_t bit_mask; };
   ChannelCtx ch_ctx[kChannelMaxCount];
   for (unsigned int ch = 0; ch < _channel_num; ch++) {
-    ch_ctx[ch] = {static_cast<uint8_t>(ch / 8),
-                  static_cast<uint8_t>(1u << (ch % 8))};
+    const unsigned int phys =
+        (ch < _ch_index.size()) ? static_cast<unsigned int>(_ch_index[ch]) : ch;
+    ch_ctx[ch] = {static_cast<uint8_t>(phys / 8),
+                  static_cast<uint8_t>(1u << (phys % 8))};
   }
 
   const uint8_t *src = static_cast<const uint8_t *>(logic.data);
@@ -1760,10 +1781,17 @@ void LogicSnapshot::capture_ended() {
         pxv_warn("capture_ended: ch%u leaf block [%llu][%llu] is nullptr, skipping",
                  chan, (unsigned long long)index0, (unsigned long long)index1);
       } else {
-        // ONLY clear the signal data part, NOT the mipmaps! Mipmaps start at LeafBlockSamples / 8.
-        if (offset < LeafBlockSamples / 8) {
-            std::fill_n(reinterpret_cast<uint8_t*>(lbp) + offset, (LeafBlockSamples / 8) - offset, 0);
-        }
+        // BUGFIX: `offset` is already a BYTE count here
+        // (offset = (_ring_sample_count % LeafBlockSamples) / 8), but the old
+        // code consumed it as a SAMPLE count and zeroed
+        //     [lbp + offset, lbp + LeafBlockSamples/8)
+        // i.e. every signal byte from the write cursor to the end of the
+        // signal area. With a shallow tail (fewer than LeafBlockSamples/8
+        // samples written into the last partial block) that wiped the
+        // just-written tail while _ring_sample_count still advertised it. The
+        // bytes past `offset` are already zero (allocate_block zeroes new
+        // blocks; append_payload_impl only writes [0, offset)), so the clear
+        // was redundant as well as wrong.
         calc_mipmap(chan, static_cast<uint8_t>(index0), static_cast<uint8_t>(index1), offset * 8, true);
       }
     }
@@ -2006,7 +2034,10 @@ const uint8_t *LogicSnapshot::get_samples(uint64_t start_sample,
   end_sample = (index0 << (LeafBlockPower + RootScalePower)) +
                (index1 << LeafBlockPower) + ~(~0ULL << LeafBlockPower);
 
-  end_sample = min(end_sample + 1, sample_count);
+  // `end_sample` is an INCLUSIVE last-sample index, so clamp to the last
+  // valid index (sample_count - 1). Clamping to sample_count let a
+  // request run one sample past the final block.
+  end_sample = min(end_sample, sample_count - 1);
 
   if (index0 >= _ch_data[order].size()) {
     static int s_warn_cnt2 = 0;

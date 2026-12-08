@@ -174,7 +174,7 @@ target_link_libraries(test_capture_manager PRIVATE pxview-core Qt6::Gui)
 # 一锤定音: CMake 会把 pxview-core 的传递静态库 (config/data) 追加在显式 Qt6Gui
 # 之后, 主 exe 靠自身 GUI 符号保住 Qt6Gui, 本测试自身对象很少引 QtGui → --as-needed
 # 仍可能在 config 需要 QColor 前丢弃 Qt6Gui。显式关闭 --as-needed 确保 Qt6Gui 保留。
-target_link_options(test_capture_manager PRIVATE -Wl,--no-as-needed)
+target_link_options(test_capture_manager PRIVATE $<$<NOT:$<BOOL:${ENABLE_LLD}>>:-Wl,--no-as-needed>)
 if(WIN32)
     target_link_libraries(test_capture_manager PRIVATE
         "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
@@ -216,7 +216,7 @@ target_sources(test_decode_task_manager PRIVATE
     ${PXVIEW_INCLUDE_DIR}/pv/data/model/signalmodel.h
 )
 target_link_libraries(test_decode_task_manager PRIVATE pxview-core Qt6::Gui)
-target_link_options(test_decode_task_manager PRIVATE -Wl,--no-as-needed)
+target_link_options(test_decode_task_manager PRIVATE $<$<NOT:$<BOOL:${ENABLE_LLD}>>:-Wl,--no-as-needed>)
 if(WIN32)
     target_link_libraries(test_decode_task_manager PRIVATE
         "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
@@ -254,7 +254,7 @@ target_sources(test_filter_processor PRIVATE
     ${PXVIEW_INCLUDE_DIR}/pv/data/model/signalmodel.h
 )
 target_link_libraries(test_filter_processor PRIVATE pxview-core Qt6::Gui)
-target_link_options(test_filter_processor PRIVATE -Wl,--no-as-needed)
+target_link_options(test_filter_processor PRIVATE $<$<NOT:$<BOOL:${ENABLE_LLD}>>:-Wl,--no-as-needed>)
 if(WIN32)
     target_link_libraries(test_filter_processor PRIVATE
         "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
@@ -353,7 +353,7 @@ target_include_directories(test_v_offset_animation PRIVATE
     ${CMAKE_SOURCE_DIR}/common
 )
 target_link_libraries(test_v_offset_animation PRIVATE pxview-render Qt6::Gui)
-target_link_options(test_v_offset_animation PRIVATE -Wl,--no-as-needed)
+target_link_options(test_v_offset_animation PRIVATE $<$<NOT:$<BOOL:${ENABLE_LLD}>>:-Wl,--no-as-needed>)
 
 # ==== 滚轮缩放动画状态机：复合目标累计契约 ====
 # 纯逻辑、零依赖（zoom_animation.h 只依赖 <cstdint>），因此不需要链接任何
@@ -391,7 +391,7 @@ target_include_directories(test_make_way_drag_sim PRIVATE
     ${CMAKE_SOURCE_DIR}/common
 )
 target_link_libraries(test_make_way_drag_sim PRIVATE pxview-render Qt6::Gui)
-target_link_options(test_make_way_drag_sim PRIVATE -Wl,--no-as-needed)
+target_link_options(test_make_way_drag_sim PRIVATE $<$<NOT:$<BOOL:${ENABLE_LLD}>>:-Wl,--no-as-needed>)
 
 # ==== 波形光栅化纯函数直测 (modernize-thread-model Task 2.6) ====
 # 直接编译 rasterize.cpp + 三个快照数据层源文件, 内部 stub xlog。
@@ -485,6 +485,25 @@ pv_add_qtest(test_logic_snapshot_raw
     ${PXVIEW_INCLUDE_DIR}/pv/data/cache/mmap_allocator.cpp
 )
 target_include_directories(test_logic_snapshot_raw PRIVATE
+    ${CMAKE_SOURCE_DIR}/libsigrok/include
+    ${CMAKE_SOURCE_DIR}/common
+)
+
+# ==== 实时采集逐样本一致性回归 (v1.6.8 "滤毛刺后变 0x55 交替" 现场 bug) ====
+# 按设备真实节奏(65536 样本/包、跨未写满的 leaf block)分包喂入 LA_SPLIT_DATA,
+# 采集结束后回读并断言 mem[s] == src[s]。依赖链同 test_logic_snapshot_raw。
+pv_add_qtest(test_logic_snapshot_live_fill
+    data/test_logic_snapshot_live_fill.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/snapshot.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot_diskcache_writer.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/base/perf.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot_glitch_filter.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot_pattern_search.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/logicsnapshot_edge_scan.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/cache/mmap_allocator.cpp
+)
+target_include_directories(test_logic_snapshot_live_fill PRIVATE
     ${CMAKE_SOURCE_DIR}/libsigrok/include
     ${CMAKE_SOURCE_DIR}/common
 )
@@ -847,7 +866,7 @@ target_sources(test_session_document PRIVATE
 )
 # 顺序: 须把 Qt6::Gui 放在静态库之后 (见 test_capture_manager 注释)。
 target_link_libraries(test_session_document PRIVATE pxview-core Qt6::Gui)
-target_link_options(test_session_document PRIVATE -Wl,--no-as-needed)
+target_link_options(test_session_document PRIVATE $<$<NOT:$<BOOL:${ENABLE_LLD}>>:-Wl,--no-as-needed>)
 if(WIN32)
     target_link_libraries(test_session_document PRIVATE
         "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
@@ -885,7 +904,7 @@ target_sources(test_multi_tab_session PRIVATE
     ${PXVIEW_INCLUDE_DIR}/pv/data/model/signalmodel.h
 )
 target_link_libraries(test_multi_tab_session PRIVATE pxview-core Qt6::Gui)
-target_link_options(test_multi_tab_session PRIVATE -Wl,--no-as-needed)
+target_link_options(test_multi_tab_session PRIVATE $<$<NOT:$<BOOL:${ENABLE_LLD}>>:-Wl,--no-as-needed>)
 if(WIN32)
     target_link_libraries(test_multi_tab_session PRIVATE
         "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
@@ -1008,3 +1027,57 @@ pv_add_qtest(test_binary_name_hints
     data/test_binary_name_hints.cpp
 )
 
+# ==== 用户解码器热重载与同名覆盖测试 ====
+pv_add_qtest(test_user_decoder_reload
+    core/test_user_decoder_reload.cpp
+    ${_CM_TEST_COMMON_SOURCES}
+    ${PXVIEW_INCLUDE_DIR}/pv/base/perf.cpp
+)
+target_include_directories(test_user_decoder_reload PRIVATE
+    ${CMAKE_SOURCE_DIR}/libsigrok/include
+    ${CMAKE_SOURCE_DIR}/common
+    ${CMAKE_SOURCE_DIR}/libsigrokdecode
+)
+target_sources(test_user_decoder_reload PRIVATE
+    ${PXVIEW_INCLUDE_DIR}/pv/base/dstimer.h
+    ${PXVIEW_INCLUDE_DIR}/pv/data/stack/decoderstack.h
+    ${PXVIEW_INCLUDE_DIR}/pv/data/model/signalmodel.h
+)
+target_link_libraries(test_user_decoder_reload PRIVATE pxview-core Qt6::Gui)
+# srd_init() in this test probes relative decoder directories. From ctest's
+# default working directory (build/tests/qtest) none of them resolve, so no
+# system decoders load and test_system_decoders_loaded() fails on "i2c".
+# Run it from the repository root, where package/decoders and
+# install.dir/share/libsigrokdecode/decoders both exist (verified 6/6 there).
+set_tests_properties(test_user_decoder_reload PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+if(WIN32)
+    target_link_libraries(test_user_decoder_reload PRIVATE
+        "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
+elseif(NOT APPLE)
+    target_link_libraries(test_user_decoder_reload PRIVATE
+        "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
+endif()
+
+# ==== 中文路径保存/打开往返（1.6.6 现场问题）====
+# ConvertPath() 是 UTF-8、ToUnicodePath() 曾用 QStringEncoder::System(GBK)，
+# 而 minizip / GLib / libzip / xlog 在 Windows 上统一按 UTF-8 解释 char* 路径。
+# 这里把两个转换、ZipMaker 存→ZipReader 取、xlog 建文件放到同一个中文目录里
+# 跑一遍，锁住「能存不能开」不再复现。
+pv_add_qtest(test_path_encoding
+    core/test_path_encoding.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/utility/path.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/base/ZipMaker.cpp
+    ${common_SOURCES}
+)
+target_include_directories(test_path_encoding PRIVATE
+    ${CMAKE_SOURCE_DIR}/common
+)
+target_link_libraries(test_path_encoding PRIVATE -lz)
+
+# ==== 跨屏 DPI 选屏判据（1.6.6 现场问题）====
+# 锁住 HMONITOR 精确匹配与 DPR 兜底，以及「无匹配时不得默认回退主屏」。
+# 纯逻辑、跨平台可编，不链接 winnativewidget.cpp 的 Win32 实现。
+pv_add_qtest(test_dpi_screen_match
+    ui/test_dpi_screen_match.cpp
+)

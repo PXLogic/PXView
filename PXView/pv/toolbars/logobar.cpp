@@ -25,16 +25,19 @@
 #include <QApplication>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFileInfo>
 #include <QMetaObject>
 #include <QUrl>
 #include <cassert>
 
 #include "pv/config/appconfig.h"
+#include "pv/core/appcontrol.h"
 #include "pv/dialogs/about.h"
 #include "pv/dialogs/iapdialog.h"
 #include "pv/ui/fn.h"
 #include "pv/ui/dockfonts.h"
 #include "pv/ui/iconcache.h"
+#include "pv/ui/msgbox.h"
 #include "pv/core/langresource.h"
 #include "pv/toolbars/logobar.h"
 
@@ -79,6 +82,9 @@ LogoBar::LogoBar(SigSession *session, QWidget *parent)
   _manual->setObjectName(QString::fromUtf8("actionManual"));
   // _logo_button.addAction(_manual);
 
+  _developer_manual = new QAction(this);
+  _developer_manual->setObjectName(QStringLiteral("actionDeveloperManual"));
+
   _issue = new QAction(this);
   _issue->setObjectName(QString::fromUtf8("actionIssue"));
   // _logo_button.addAction(_issue);
@@ -94,6 +100,7 @@ LogoBar::LogoBar(SigSession *session, QWidget *parent)
   _menu->addMenu(_language);
   _menu->addAction(_about);
   _menu->addAction(_manual);
+  _menu->addAction(_developer_manual);
   _menu->addAction(_issue);
   _menu->addAction(_update);
   // _logo_button.setMenu(_menu);
@@ -118,6 +125,8 @@ LogoBar::LogoBar(SigSession *session, QWidget *parent)
   connect(_about, &QAction::triggered, this,
           &LogoBar::on_actionAbout_triggered);
   connect(_manual, &QAction::triggered, this, &LogoBar::sig_open_doc);
+  connect(_developer_manual, &QAction::triggered, this,
+          &LogoBar::open_developer_manual);
   connect(_issue, &QAction::triggered, this,
           &LogoBar::on_actionIssue_triggered);
   connect(_update, &QAction::triggered, this, &LogoBar::on_action_update);
@@ -143,7 +152,9 @@ void LogoBar::retranslateUi() {
   _about->setText(
       L_S(STR_PAGE_TOOLBAR, S_ID(IDS_TOOLBAR_HELP_ABOUT), "&About..."));
   _manual->setText(
-      L_S(STR_PAGE_TOOLBAR, S_ID(IDS_TOOLBAR_HELP_MANUAL), "&Manual..."));
+      L_S(STR_PAGE_TOOLBAR, S_ID(IDS_TOOLBAR_HELP_MANUAL), "&Quick Start Guide"));
+  _developer_manual->setText(L_S(STR_PAGE_TOOLBAR,
+      S_ID(IDS_TOOLBAR_HELP_DEVELOPER_MANUAL), "&Developer Manual"));
   _issue->setText(
       L_S(STR_PAGE_TOOLBAR, S_ID(IDS_TOOLBAR_HELP_BUG), "&Bug Report"));
   _update->setText(
@@ -183,6 +194,7 @@ void LogoBar::reStyle() {
 
   _about->setIcon(getIcon("/about.svg"));
   _manual->setIcon(getIcon("/manual.svg"));
+  _developer_manual->setIcon(getIcon("/scroll-text.svg"));
   _issue->setIcon(getIcon("/bug.svg"));
   _update->setIcon(getIcon("/update.svg"));
   _iap->setIcon(getIcon("/update.svg"));
@@ -231,9 +243,26 @@ void LogoBar::on_actionAbout_triggered() {
   dlg.exec();
 }
 
-void LogoBar::on_actionManual_triggered() {
-  QDir dir(GetAppDataDir());
-  QDesktopServices::openUrl(QUrl("file:///" + dir.absolutePath() + "/ug.pdf"));
+void LogoBar::open_developer_manual() {
+  const QString entry = QStringLiteral("developer-manual/index.html");
+  const QString data_dir = GetAppDataDir();
+  QString path;
+  if (!data_dir.isEmpty())
+    path = QDir(data_dir).absoluteFilePath(entry);
+  if (!QFileInfo(path).isFile())
+    path = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(entry);
+
+  if (QFileInfo(path).isFile()) {
+    const auto* app = AppControl::Instance();
+    const int port = app ? app->get_mcp_port() : 10110;
+    const QUrl url(QStringLiteral("http://127.0.0.1:%1/manual/").arg(port));
+    if (QDesktopServices::openUrl(url))
+      return;
+  }
+
+  MsgBox::Show(_developer_manual->text(), L_S(STR_PAGE_TOOLBAR,
+      S_ID(IDS_TOOLBAR_HELP_DEVELOPER_MANUAL_OPEN_FAILED),
+      "Could not open the local developer manual."), this);
 }
 
 void LogoBar::on_actionIssue_triggered() {

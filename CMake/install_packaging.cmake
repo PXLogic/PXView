@@ -271,6 +271,32 @@ if(WIN32)
     endif()
 endif()
 
+# Qt initializes its TLS backend even on a plain QHttpServer connection.
+# Put a matched OpenSSL pair beside both executables to avoid DLLs from PATH.
+if(MINGW)
+    # The runner can have another MSYS2 installation at a conventional path.
+    # Use the native Windows path of the compiler selected for this build.
+    get_filename_component(_pxview_mingw_bin "${CMAKE_C_COMPILER}" DIRECTORY)
+    get_filename_component(_pxview_mingw_prefix "${_pxview_mingw_bin}" DIRECTORY)
+    set(_pxview_openssl_pc "${_pxview_mingw_prefix}/lib/pkgconfig/openssl.pc")
+    if(NOT EXISTS "${_pxview_openssl_pc}")
+        message(FATAL_ERROR "OpenSSL package metadata is missing: ${_pxview_openssl_pc}")
+    endif()
+    file(STRINGS "${_pxview_openssl_pc}" _pxview_openssl_version REGEX "^Version:" LIMIT_COUNT 1)
+    if(NOT _pxview_openssl_version MATCHES "^Version:[ \t]*([0-9]+)\\.")
+        message(FATAL_ERROR "Cannot read the OpenSSL version from ${_pxview_openssl_pc}")
+    endif()
+    set(_pxview_openssl_major "${CMAKE_MATCH_1}")
+    set(_pxview_openssl_dlls
+        "${_pxview_mingw_bin}/libssl-${_pxview_openssl_major}-x64.dll"
+        "${_pxview_mingw_bin}/libcrypto-${_pxview_openssl_major}-x64.dll")
+    message(STATUS "OpenSSL runtime (${_pxview_openssl_version}): ${_pxview_openssl_dlls}")
+    file(COPY ${_pxview_openssl_dlls} DESTINATION "${EXECUTABLE_OUTPUT_PATH}")
+    install(FILES ${_pxview_openssl_dlls} DESTINATION bin)
+    install(FILES "${_pxview_mingw_prefix}/share/licenses/openssl/LICENSE"
+        DESTINATION share/licenses/openssl)
+endif()
+
 # Install sigrok firmware files (redistributable, from git submodules).
 # Sources (see sigrok-firmware/README and sigrok-firmware-fx2lafw/README):
 #   - asix-sigma + sysclk-lwla: sigrok-firmware submodule (vendor permits redistribution)
@@ -380,7 +406,43 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux")
 
 endif()
 
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/doc/ DESTINATION ${MAC_RES_PREFIX}share/PXView)
+# Full Fumadocs static export, built with basePath=/manual.
+# CI generates the archive once and shares it across installer jobs.
+# AUTO allows source-only developer builds; ON requires the generated artifact.
+set(PXVIEW_DEVELOPER_MANUAL "AUTO" CACHE STRING "Bundle offline manual: AUTO, ON, or OFF")
+set_property(CACHE PXVIEW_DEVELOPER_MANUAL PROPERTY STRINGS AUTO ON OFF)
+if(NOT PXVIEW_DEVELOPER_MANUAL MATCHES "^(AUTO|ON|OFF)$")
+    message(FATAL_ERROR "PXVIEW_DEVELOPER_MANUAL must be AUTO, ON or OFF")
+endif()
+set(DEVELOPER_MANUAL_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/doc/developer-manual.zip")
+set(DEVELOPER_MANUAL_DIR "${EXECUTABLE_OUTPUT_PATH}/developer-manual")
+if(PXVIEW_DEVELOPER_MANUAL STREQUAL "ON" AND NOT EXISTS "${DEVELOPER_MANUAL_ARCHIVE}")
+    message(FATAL_ERROR "Missing generated developer manual: ${DEVELOPER_MANUAL_ARCHIVE}")
+endif()
+if(NOT PXVIEW_DEVELOPER_MANUAL STREQUAL "OFF" AND EXISTS "${DEVELOPER_MANUAL_ARCHIVE}")
+    add_custom_command(
+        OUTPUT "${DEVELOPER_MANUAL_DIR}/index.html"
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${DEVELOPER_MANUAL_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${DEVELOPER_MANUAL_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E chdir "${DEVELOPER_MANUAL_DIR}"
+            ${CMAKE_COMMAND} -E tar xf "${DEVELOPER_MANUAL_ARCHIVE}"
+        COMMAND ${CMAKE_COMMAND} -E touch_nocreate "${DEVELOPER_MANUAL_DIR}/index.html"
+        DEPENDS "${DEVELOPER_MANUAL_ARCHIVE}"
+        COMMENT "Preparing the offline PXView developer manual"
+        VERBATIM
+    )
+    add_custom_target(developer-manual DEPENDS "${DEVELOPER_MANUAL_DIR}/index.html")
+    add_dependencies(${PROJECT_NAME} developer-manual)
+    if(TARGET pxviewd)
+        add_dependencies(pxviewd developer-manual)
+    endif()
+    install(DIRECTORY "${DEVELOPER_MANUAL_DIR}" DESTINATION ${MAC_RES_PREFIX}share/PXView)
+else()
+    message(STATUS "Offline developer manual not bundled (PXVIEW_DEVELOPER_MANUAL=${PXVIEW_DEVELOPER_MANUAL})")
+endif()
+
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/doc/ DESTINATION ${MAC_RES_PREFIX}share/PXView
+    PATTERN "developer-manual.zip" EXCLUDE)
 
 install(DIRECTORY libsigrokdecode/decoders DESTINATION ${MAC_RES_PREFIX}share/libsigrokdecode)
 

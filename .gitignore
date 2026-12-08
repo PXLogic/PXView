@@ -33,6 +33,7 @@
 !/libusb
 !/mimalloc
 !/pxview-automation
+!/pxview-docs
 !/python
 !/sigrok-firmware
 !/sigrok-firmware-fx2lafw
@@ -240,3 +241,9 @@ python/*.zip
 
 # Windows 资源管理器残留文件
 desktop.ini
+
+# Test junk files
+test_junk.txt
+
+# Generated full offline Fumadocs export (CI artifact, not source)
+/doc/developer-manual.zip

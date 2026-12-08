@@ -197,7 +197,15 @@
     },
     {
         "id": "IDS_TOOLBAR_HELP_MANUAL",
-        "text": "手册"
+        "text": "入门手册"
+    },
+    {
+        "id": "IDS_TOOLBAR_HELP_DEVELOPER_MANUAL",
+        "text": "开发手册"
+    },
+    {
+        "id": "IDS_TOOLBAR_HELP_DEVELOPER_MANUAL_OPEN_FAILED",
+        "text": "无法打开本地开发手册。"
     },
     {
         "id": "IDS_TOOLBAR_HELP_BUG",

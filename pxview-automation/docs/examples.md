@@ -1,287 +1,129 @@
-# 示例
+# Python 自动化示例
 
-## 示例 1：基本采集
-
-```python
-from pxview_automation import PXView
-
-with PXView() as pxv:
-    pxv.connect()
-
-    # 使用 demo 设备
-    device = pxv.find_device(demo=True)
-
-    # 采集：通道 0 和 1，1MHz，1秒
-    status = pxv.capture(
-        device_id=device["id"],
-        channels=[0, 1],
-        sample_rate=1_000_000,
-        duration_s=1.0,
-    )
-    print(f"采集完成: {status['state']}")
-
-    # 读取通道 0 前 100 个样本
-    samples = pxv.get_logic_samples(channel=0, start=0, count=100)
-    print(f"样本字节: {samples[:16].hex()}")
-```
-
-## 示例 2：I2C 协议解码
-
-```python
-from pxview_automation import PXView
-
-with PXView() as pxv:
-    pxv.connect()
-    device = pxv.find_device(demo=True)
-
-    # 采集 + I2C 解码一条龙
-    results = pxv.capture_and_decode(
-        device_id=device["id"],
-        protocol="i2c",
-        channel_map={"scl": 0, "sda": 1},
-        channels=[0, 1],
-        sample_rate=1_000_000,
-        duration_s=0.5,
-    )
-
-    # 打印解码结果
-    for ann in results:
-        texts = ann.get("texts", [])
-        start = ann.get("start_sample", "?")
-        end = ann.get("end_sample", "?")
-        print(f"[{start}-{end}] {' | '.join(texts)}")
-```
-
-## 示例 3：SPI 解码 + 导出
-
-```python
-from pxview_automation import PXView
-
-with PXView() as pxv:
-    pxv.connect()
-    device = pxv.find_device(demo=True)
-
-    # 添加 SPI 解码器（采集前添加，自动解码）
-    analyzer_id = pxv.add_decoder(
-        protocol="spi",
-        channel_map={"cs": 0, "clk": 1, "mosi": 2, "miso": 3},
-        options={"cs_polarity": "active_low"},
-        device_id=device["id"],
-    )
-    print(f"解码器 ID: {analyzer_id}")
-
-    # 采集
-    pxv.capture(
-        device_id=device["id"],
-        channels=[0, 1, 2, 3],
-        sample_rate=2_000_000,
-        duration_s=2.0,
-    )
-
-    # 导出原始数据为 CSV
-    pxv.export(format="csv", directory="./output")
-
-    # 导出解码表为 CSV
-    pxv.export_decoder_table(filepath="./spi_decoded.csv", analyzer_id=analyzer_id)
-```
-
-## 示例 4：UART 解码（自定义波特率）
-
-```python
-from pxview_automation import PXView
-
-with PXView() as pxv:
-    pxv.connect()
-    device = pxv.find_device(demo=True)
-
-    results = pxv.capture_and_decode(
-        device_id=device["id"],
-        protocol="uart",
-        channel_map={"rx": 0},
-        decoder_options={"baudrate": "115200", "data_bits": "8"},
-        channels=[0],
-        sample_rate=500_000,
-        duration_s=1.0,
-    )
-
-    # 提取所有解码文本
-    decoded_text = ""
-    for ann in results:
-        texts = ann.get("texts", [])
-        if texts:
-            decoded_text += texts[0]
-    print(f"UART 解码: {decoded_text}")
-```
-
-## 示例 5：触发采集
-
-```python
-from pxview_automation import PXView
-
-with PXView() as pxv:
-    pxv.connect()
-    device = pxv.find_device(demo=True)
-
-    # 通道 0 上升沿触发
-    status = pxv.capture(
-        device_id=device["id"],
-        channels=[0, 1],
-        sample_rate=10_000_000,
-        duration_s=0.01,
-        trigger_channel=0,
-        trigger_type="rising",
-    )
-    print(f"触发状态: triggered={status.get('triggered', False)}")
-```
-
-## 示例 6：加载已保存的采集
-
-```python
-from pxview_automation import PXView
-
-with PXView() as pxv:
-    pxv.connect()
-
-    # 加载之前的采集
-    pxv.load("C:/captures/prev_capture.pxc")
-
-    # 添加解码器分析已有数据
-    analyzer_id = pxv.add_decoder(
-        protocol="i2c",
-        channel_map={"scl": 0, "sda": 1},
-    )
-
-    import time
-    time.sleep(1)  # 等待解码完成
-
-    results = pxv.get_decoder_results(analyzer_id)
-    for ann in results:
-        print(ann)
-```
-
-## 示例 7：使用低层 API（完全控制）
+## 查询设备和工具
 
 ```python
 from pxview_automation import McpClient
 
-client = McpClient()
-client.connect()
-
-# 手动配置
-client.connect_device("demo")
-
-# 逐通道启用
-for ch in [0, 1, 2, 3]:
-    client.set_channel_enabled(ch, True)
-
-client.set_sample_rate(1_000_000)
-
-# 添加解码器
-client.add_analyzer(
-    analyzer_name="i2c",
-    settings={"channelMap": {"scl": 0, "sda": 1}},
-)
-
-# 启动采集
-client.start_capture(
-    device_id="demo",
-    capture_configuration={
-        "timedCaptureMode": {"durationSeconds": 1.0},
-    },
-)
-
-# 等待完成
-client.wait_capture(timeout_seconds=60)
-
-# 获取状态
-status = client.get_capture_status()
-print(f"Status: {status}")
-
-# 获取解码器列表
-decoders = client.get_active_decoders()
-print(f"Active decoders: {decoders}")
-
-# 获取解码结果
-if decoders:
-    anns = client.get_analyzer_results(
-        analyzer_id=decoders[0]["instance_id"],
-        max_count=100,
-    )
-    for ann in anns:
-        print(ann)
-
-client.disconnect()
+with McpClient() as client:
+    client.connect()
+    print(client.get_devices(include_simulation_devices=True))
+    print(client.tool_names)
+    client.dump_schema("mcp-schema.json")
 ```
 
-## 示例 8：自动启动 PXView
+## Demo 采集与 CSV 导出
+
+以下脚本使用模拟设备，不需要连接真实硬件。采集、读取和导出使用同一个活动会话。
 
 ```python
-from pxview_automation import PXViewProcess, PXView
+from pathlib import Path
+from pxview_automation import McpClient
 
-# 自动启动 PXView --headless
-with PXViewProcess(exe_path="C:/PXView/PXView.exe") as proc:
-    print(f"PXView started on port {proc.port}")
+with McpClient() as client:
+    client.connect()
+    demo = client.get_demo_device()
+    client.create_session(device_id=demo["id"])
+    client.switch_work_mode(0)
 
-    with PXView(port=proc.port) as pxv:
-        pxv.connect()
-        devices = pxv.list_devices()
-        print(f"Found {len(devices)} devices")
+    client.start_capture(
+        digitalChannels=[0, 1],
+        digitalSampleRate=1_000_000,
+        channelMode="Buffer",
+        captureMode="single",
+        durationSeconds=0.1,
+    )
+    client.wait_capture(timeout_seconds=30)
+    print(client.get_capture_status())
+    print(client.get_samples_meta(0, "logic", 0, 1000))
 
-# PXView 进程自动停止
+    output = Path("output").resolve()
+    output.mkdir(exist_ok=True)
+    client.export_raw_data("csv", str(output), digital_channels=[0, 1])
 ```
 
-## 示例 9：CI/CD 自动化测试
+输出目录由运行 PXView 服务的计算机解释。远程服务需要使用该计算机上的路径。
+
+## 高层采集接口
 
 ```python
-"""pytest fixture: 自动启动 PXView demo 设备采集。"""
-import pytest
-from pxview_automation import PXView, PXViewProcess, McpConnectionError
+from pxview_automation import PXView
 
-
-@pytest.fixture(scope="session")
-def pxview_process():
-    """启动 PXView headless 进程。"""
-    with PXViewProcess(exe_path="C:/PXView/PXView.exe") as proc:
-        yield proc
-
-
-@pytest.fixture(scope="session")
-def pxview(pxview_process):
-    """连接 PXView 并返回高层 API。"""
-    with PXView(port=pxview_process.port) as pxv:
-        pxv.connect()
-        yield pxv
-
-
-def test_demo_device_exists(pxview):
-    devices = pxview.list_devices()
-    demos = [d for d in devices if d.get("is_demo")]
-    assert len(demos) > 0, "No demo device found"
-
-
-def test_basic_capture(pxview):
-    device = pxview.find_device(demo=True)
-    assert device is not None
-
-    status = pxview.capture(
-        device_id=device["id"],
-        channels=[0],
-        sample_rate=100_000,
-        duration_s=0.1,
-    )
-    assert status["state"] == "completed"
-
-
-def test_i2c_decode(pxview):
-    device = pxview.find_device(demo=True)
-
-    results = pxview.capture_and_decode(
-        device_id=device["id"],
-        protocol="i2c",
-        channel_map={"scl": 0, "sda": 1},
+with PXView() as pxv:
+    pxv.connect()
+    demo = pxv.get_demo_device()
+    status = pxv.capture(
+        demo["id"],
         channels=[0, 1],
-        sample_rate=100_000,
+        sample_rate=1_000_000,
         duration_s=0.1,
     )
-    assert isinstance(results, list)
+    print(status)
+    print(pxv.get_logic_samples_meta(0, start=0, count=1000))
+```
+
+## I2C 解码
+
+先查询可用解码器及其通道定义。以下使用 i2c_c 作为示例，通道映射需符合实际信号。
+
+```python
+from pxview_automation import McpClient
+
+with McpClient() as client:
+    client.connect()
+    demo = client.get_demo_device()
+    client.create_session(device_id=demo["id"])
+    client.switch_work_mode(0)
+    print(client.list_analyzers())
+    print(client.get_analyzer_options("i2c_c"))
+    analyzer = client.add_analyzer(
+        "i2c_c",
+        settings={"channelMap": {"scl": 0, "sda": 1}},
+    )
+    analyzer_id = analyzer["analyzerId"] if isinstance(analyzer, dict) else analyzer
+    client.start_capture(
+        digitalChannels=[0, 1],
+        digitalSampleRate=1_000_000,
+        channelMode="Buffer",
+        captureMode="single",
+        durationSeconds=0.1,
+        pattern="i2c",
+    )
+    client.wait_capture(timeout_seconds=30)
+    print(client.get_analyzer_results(analyzer_id))
+```
+
+解码结果取决于采集到的信号以及解码任务是否完成。实际设备不使用 Demo pattern 参数。
+
+## 保存与读取采集文件
+
+在已经采集完成的活动会话中执行：
+
+```python
+client.save_capture("C:/captures/test.pxc")
+client.load_capture("C:/captures/test.pxc")
+```
+
+## 异常处理
+
+```python
+from pxview_automation import McpClient, PxvError
+
+try:
+    with McpClient() as client:
+        client.connect()
+        print(client.get_devices())
+except PxvError as exc:
+    print(f"PXView error: {exc}")
+```
+
+## 管理后台进程
+
+```python
+from pxview_automation import PXViewProcess, McpClient
+
+with PXViewProcess(exe_path="C:/PXView/PXView.exe") as proc:
+    with McpClient(url=f"http://127.0.0.1:{proc.port}/mcp") as client:
+        client.connect()
+        print(client.get_devices(include_simulation_devices=True))
 ```

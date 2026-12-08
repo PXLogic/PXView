@@ -64,6 +64,7 @@ public:
 private:
     void retranslateUi();
     void reStyle();
+    void open_developer_manual();
 
     //IUiWindow
     void UpdateLanguage() override;
@@ -79,7 +80,6 @@ private slots:
     void on_actionCn_triggered();
     void on_actionTraditional_triggered();
     void on_actionAbout_triggered();
-    void on_actionManual_triggered();
     void on_actionIssue_triggered();
     void on_action_update();
     // CH32H417 固件升级(IAP)：打开 IAPDialog
@@ -103,6 +103,7 @@ public:
 
     QAction *_about;
     QAction *_manual;
+    QAction *_developer_manual;
     QAction *_issue;
     QAction *_update;
     QAction *_iap;

@@ -144,7 +144,7 @@ jobs:
         run: |
           python3 -m pip install aqtinstall
           aqt install-qt linux desktop ${{ env.QT_VERSION }} linux_gcc_64 \
-            -m qtwebsockets qtmultimedia qtserialport --outputdir ${{ env.QT_PREFIX }}
+            -m qtwebsockets qtmultimedia qtserialport qthttpserver --outputdir ${{ env.QT_PREFIX }}
 
       - name: Build qtwayland platform plugin
         run: |
@@ -164,6 +164,7 @@ jobs:
         run: |
           rm -rf build && mkdir -p build && cd build
           cmake .. -G Ninja \
+            -DPXVIEW_DEVELOPER_MANUAL=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DENABLE_TAURI=ON \
             -DDISABLE_WERROR=ON \
@@ -518,7 +519,7 @@ jobs:
         run: |
           python3 -m pip install aqtinstall
           aqt install-qt linux desktop ${{ env.QT_VERSION }} linux_gcc_64 \
-            -m qtwebsockets qtmultimedia qtserialport --outputdir ${{ env.QT_PREFIX }}
+            -m qtwebsockets qtmultimedia qtserialport qthttpserver --outputdir ${{ env.QT_PREFIX }}
 
       - name: Build qtwayland platform plugin
         run: |
@@ -538,6 +539,7 @@ jobs:
         run: |
           rm -rf build && mkdir -p build && cd build
           cmake .. -G Ninja \
+            -DPXVIEW_DEVELOPER_MANUAL=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DENABLE_ASAN=ON \
             -DENABLE_UBSAN=ON \
@@ -775,7 +777,7 @@ jobs:
         run: |
           python3 -m pip install aqtinstall
           aqt install-qt linux desktop ${{ env.QT_VERSION }} linux_gcc_64 \
-            -m qtwebsockets qtmultimedia qtserialport --outputdir ${{ env.QT_PREFIX }}
+            -m qtwebsockets qtmultimedia qtserialport qthttpserver --outputdir ${{ env.QT_PREFIX }}
 
       - name: Build qtwayland platform plugin
         run: |
@@ -795,6 +797,7 @@ jobs:
         run: |
           rm -rf build && mkdir -p build && cd build
           cmake .. -G Ninja \
+            -DPXVIEW_DEVELOPER_MANUAL=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DENABLE_TSAN=ON \
             -DENABLE_TAURI=ON \
@@ -1097,7 +1100,7 @@ jobs:
         run: |
           python3 -m pip install aqtinstall
           aqt install-qt linux desktop ${{ env.QT_VERSION }} linux_gcc_64 \
-            -m qtwebsockets qtmultimedia qtserialport --outputdir ${{ env.QT_PREFIX }}
+            -m qtwebsockets qtmultimedia qtserialport qthttpserver --outputdir ${{ env.QT_PREFIX }}
 
       - name: Build qtwayland platform plugin
         run: |
@@ -1117,6 +1120,7 @@ jobs:
         run: |
           rm -rf build && mkdir -p build && cd build
           cmake .. -G Ninja \
+            -DPXVIEW_DEVELOPER_MANUAL=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DENABLE_CLANG_TIDY=ON \
             -DCLANG_TIDY_CONFIG_FILE=${{ github.workspace }}/.clang-tidy-ci \

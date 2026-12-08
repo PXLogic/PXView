@@ -182,6 +182,8 @@ Examples:
 
     # ---- list-decoders ----
     subparsers.add_parser("list-decoders", help="List available protocol decoders")
+    p_schema = subparsers.add_parser("dump-schema", help="Export live MCP tool schemas")
+    p_schema.add_argument("--out", default=None, help="Output JSON file")
 
     return parser
 
@@ -526,7 +528,7 @@ def cmd_run(client: McpClient, args: argparse.Namespace) -> None:
     # Capture
     print(f"Starting capture on {args.device}...")
     status = pxv.capture(
-        device_id=args.device,
+        device_id=None if analyzer_id else args.device,
         channels=channels,
         sample_rate=rate,
         duration_s=duration_s,
@@ -541,7 +543,7 @@ def cmd_run(client: McpClient, args: argparse.Namespace) -> None:
         fmt = parts[0]
         path = parts[1] if len(parts) > 1 else "."
         print(f"Exporting {fmt} → {path}")
-        pxv.export(format=fmt, directory=path)
+        pxv.export(format=fmt, directory=path, digital_channels=channels)
 
     # Print decoder results
     if analyzer_id:

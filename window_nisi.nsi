@@ -10,7 +10,7 @@ Unicode true
 ; PRODUCT_VERSION can be overridden from the command line:
 ;   makensis /DPRODUCT_VERSION=1.5.4 window_nisi.nsi
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.6.7"
+  !define PRODUCT_VERSION "1.6.8"
 !endif
 !define PRODUCT_PUBLISHER "pxview"
 !define PRODUCT_WEB_SITE "http://www.pxview.com"
@@ -325,6 +325,12 @@ Function .onInit
 
       ; Run the old uninstaller silently
       ClearErrors
+            ; Backup old decoders to AppData before uninstall wipes $INSTDIR (Issue #13 protection)
+      ${If} ${FileExists} "$INSTDIR\decoders"
+        CreateDirectory "$APPDATA\PXlogicV20\PXView\userdecoders\_backup_before_upgrade"
+        CopyFiles /SILENT "$INSTDIR\decoders\*.*" "$APPDATA\PXlogicV20\PXView\userdecoders\_backup_before_upgrade"
+      ${EndIf}
+
       ExecWait '"$TEMP\_pxview_old_uninst.exe" /S _?=$INSTDIR' $R0
 
       ; Clean up the temp uninstaller copy

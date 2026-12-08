@@ -31,7 +31,7 @@ set(DS_DESCRIPTION "A GUI for instruments of PXTOOL")
 
 set(DS_VERSION_MAJOR 1)
 set(DS_VERSION_MINOR 6)
-set(DS_VERSION_MICRO 7)
+set(DS_VERSION_MICRO 8)
 # 开发构建（nightly）在配置时传 -DDS_VERSION_SUFFIX=-rc.0：这样 App 内显示的版本号（About 对话框 / --version / MCP serverInfo / 启动日志）就是 1.6.6-rc.0，
 # 而下面三个数字字段与 macOS bundle 版本保持纯数值。正式版（tag/main）后缀留空。
 set(DS_VERSION_SUFFIX "" CACHE STRING "开发构建的版本后缀，如 -rc.0；正式版留空")
@@ -166,7 +166,7 @@ add_subdirectory(PXView/pv/data)
 #-------------------------------------------------------------------------------
 # Compiles the Core layer sources (SigSession, DeviceAgent, Data layer, API
 # layer, utility, config) into a standalone static library that depends only
-# on Qt6::Core/Gui/Network/Concurrent/WebSockets (NOT Qt6::Widgets/Svg).
+# on Qt6::Core/Gui/Network/Concurrent/WebSockets/HttpServer (NOT Qt6::Widgets/Svg).
 # Q_OBJECT meta-object implementations for Core classes are generated here and
 # compiled into this library (PXVIEW_CORE_HEADERS_MOC), so both the GUI
 # executable and the console pxviewd daemon resolve them from pxview-core.

@@ -523,11 +523,11 @@ void MainWindow::on_data_updated() {
 void MainWindow::on_open_doc() { openDoc(); }
 
 void MainWindow::openDoc() {
-  QDir dir(GetAppDataDir());
-  AppConfig &app = AppConfig::Instance();
-  int lan = app.frameOptions.language;
-  QDesktopServices::openUrl(QUrl("file:///" + dir.absolutePath() + "/ug" +
-                                 QString::number(lan) + ".pdf"));
+  const QDir dir(GetAppDataDir());
+  const int language = AppConfig::Instance().frameOptions.language;
+  const QString pdf = language == LAN_EN ? QStringLiteral("ug31.pdf")
+                                         : QStringLiteral("ug25.pdf");
+  QDesktopServices::openUrl(QUrl::fromLocalFile(dir.absoluteFilePath(pdf)));
 }
 
 

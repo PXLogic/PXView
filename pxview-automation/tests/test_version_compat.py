@@ -291,7 +291,7 @@ class TestServerVersionCompatibility:
         try:
             server_tools = set(client.tool_names)
 
-            # Map of client method names to expected tool names (consolidated 46+ tools)
+            # Map of client method names to expected tool names (45 registered tools)
             method_to_tool = {
                 # Tier 0: Mode management
                 "switch_work_mode": "switch_work_mode",
@@ -314,7 +314,7 @@ class TestServerVersionCompatibility:
                 "get_analyzer_results": "get_analyzer_results",
                 "export_raw_data": "export_raw_data",
                 "export_data_table_csv": "export_data_table_csv",
-                "get_sample_config": "get_sample_config",
+                "get_sample_config": "get_session_status",
                 "refresh_device_list": "refresh_device_list",
                 # Tier 2: Configuration (consolidated)
                 "set_sample_config": "set_sample_config",
@@ -323,7 +323,7 @@ class TestServerVersionCompatibility:
                 "configure_probe": "configure_probe",
                 "configure_glitch_filter": "configure_glitch_filter",
                 "configure_signal_invert": "configure_signal_invert",
-                "set_save_range": "set_save_range",
+                "set_export_config": "set_export_config",
                 "connect_device": "connect_device",
                 "disconnect_device": "disconnect_device",
                 "get_session_status": "get_session_status",
@@ -334,20 +334,21 @@ class TestServerVersionCompatibility:
                 "get_active_decoders": "get_active_decoders",
                 "clear_all_decoders": "clear_all_decoders",
                 "reconfigure_decoder": "reconfigure_decoder",
-                "get_decoder_class_names": "get_decoder_class_names",
+                "get_decoder_class_names": "get_analyzer_results",
                 "list_sessions": "list_sessions",
                 "create_session": "create_session",
                 "destroy_session": "destroy_session",
                 "set_active_session": "set_active_session",
-                "get_math_results": "get_math_results",
-                "get_spectrum_results": "get_spectrum_results",
-                "get_lissajous_results": "get_lissajous_results",
+                "get_measurement_results": "get_measurement_results",
+                "get_config": "get_config",
+                "set_config": "set_config",
                 "configure_error_state": "configure_error_state",
                 # Cursors
-                "get_cursors": "get_cursors",
-                "add_cursor": "add_cursor",
-                "remove_cursor": "remove_cursor",
-                "clear_cursors": "clear_cursors",
+                "get_cursors": "configure_cursors",
+                "add_cursor": "configure_cursors",
+                "remove_cursor": "configure_cursors",
+                "clear_cursors": "configure_cursors",
+                "configure_cursors": "configure_cursors",
             }
 
             for method_name, tool_name in method_to_tool.items():

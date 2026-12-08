@@ -26,6 +26,18 @@ cp ../install.dir/bin/PXView.exe .
 # Shares every runtime DLL with PXView.exe -- resolved by copy-deps.sh below
 # against PXView.exe -- so only the binary itself needs copying here.
 cp ../install.dir/bin/pxviewd.exe .
+# The Qt OpenSSL plugin loads these at runtime, so ldd on the executables
+# does not see them. Keep both DLLs from the same toolchain package.
+openssl_pc="${MINGW_PREFIX:-/ucrt64}/lib/pkgconfig/openssl.pc"
+openssl_major=$(sed -nE 's/^Version:[[:space:]]*([0-9]+)\..*/\1/p' "$openssl_pc")
+if [[ -z "$openssl_major" ]]; then
+    echo "ERROR: Cannot read the OpenSSL version from $openssl_pc" >&2
+    exit 1
+fi
+cp "../install.dir/bin/libssl-${openssl_major}-x64.dll" \
+   "../install.dir/bin/libcrypto-${openssl_major}-x64.dll" .
+mkdir -p share/licenses/openssl
+cp ../install.dir/share/licenses/openssl/LICENSE share/licenses/openssl/
 cp -r ../install.dir/share/PXView/* .
 cp -r ../install.dir/share/libsigrokdecode/* .
 

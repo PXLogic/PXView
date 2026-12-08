@@ -4,14 +4,19 @@
 #include "pv/core/qt_async_dispatcher.h"
 #include "pv/core/thread_pool.h"
 
+#include <QElapsedTimer>
+#include <QHttpServerResponder>
 #include <QObject>
-#include <QPointer>
-#include <QTcpServer>
-#include <QTcpSocket>
-#include <QSet>
+
+#include <atomic>
+#include <cstdint>
 #include <map>
 #include <memory>
-#include <mutex>
+
+class QHttpServer;
+class QHttpServerRequest;
+class QTcpServer;
+class QTimer;
 
 namespace pv::api {
 
@@ -27,56 +32,37 @@ public:
 
     int get_port() const { return _port; }
 
-    // IServiceEventListener - push service events to MCP clients (via the
-    // active SSE streams opened by wait_capture, or as JSON-RPC notifications).
     void on_service_event(const ServiceEventData& data) override;
 
-    // SSE support
-    void send_sse_headers(QTcpSocket* socket);
-    void send_sse_event(QTcpSocket* socket, const std::string& event, const std::string& data);
-    void send_sse_done(QTcpSocket* socket, const std::string& event, const std::string& final_result_json);
-
-private slots:
-    void on_new_connection();
-    void on_ready_read();
-
 protected:
-    // Handle AsyncEvent posted via post_to_self(). Runs on the IO thread.
     void customEvent(QEvent* event) override;
 
-    // Post a functor to this transport's thread (IO thread). Safe to call
-    // from any thread — uses QCoreApplication::postEvent which only
-    // accesses the receiver's QThreadData.
+private:
     void post_to_self(std::function<void()> fn) {
         pv::core::QtAsyncDispatcher::post_to(this, std::move(fn));
     }
 
-private:
+    void handle_other_request(const QHttpServerRequest& request, QHttpServerResponder& responder);
+    void handle_mcp_request(const QHttpServerRequest& request, QHttpServerResponder& responder);
+    void serve_developer_manual(QHttpServerResponder& responder, const QString& path, bool head_only);
+    void send_capture_progress();
+    void finish_response(uint64_t id, const QByteArray& body);
+    static QByteArray build_mcp_response_body(const JsonRpcResponse& resp, const JsonRpcRequest& req);
+
+    struct PendingResponse {
+        QHttpServerResponder responder;
+        QElapsedTimer elapsed; // Valid for an active SSE stream.
+    };
+
     IJsonRpcHandler* _handler;
     int _port;
-    QTcpServer* _server = nullptr;
-    QSet<QTcpSocket*> _pending_sockets;
-
-    // Sockets currently holding an open SSE stream (e.g. wait_capture in
-    // progress). Service events are pushed to these so MCP clients receive
-    // notifications without polling.
-    QSet<QTcpSocket*> _sse_clients;
-    mutable std::mutex _sse_clients_mutex;
-
-    void try_handle_request(QTcpSocket* socket);
-    void handle_http_request(QTcpSocket* socket, const QByteArray& data);
-    void send_http_response(QTcpSocket* socket, int status, const QByteArray& body,
-                            const char* content_type = "application/json");
-    void send_http_204(QTcpSocket* socket);
-    void handle_sse_wait_capture(QPointer<QTcpSocket> socket_guard, const JsonRpcRequest& req);
-
-    // Build the MCP JSON-RPC response body from a JsonRpcResponse.
-    // Pure data manipulation — safe to call from any thread.
-    static QByteArray build_mcp_response_body(const JsonRpcResponse& resp,
-                                               const JsonRpcRequest& req);
-
-    // Worker thread pool for offloading business logic (RpcDispatcher dispatch)
-    // from the main thread.  Created in start(), destroyed in stop().
+    std::atomic<bool> _running{false};
+    QHttpServer* _server = nullptr;
+    QTcpServer* _listener = nullptr;
+    QTimer* _progress_timer = nullptr;
+    uint64_t _next_response_id = 0;
+    // These responders never leave the I/O thread. Workers only keep their IDs.
+    std::map<uint64_t, PendingResponse> _pending_responses;
     std::unique_ptr<pv::core::ThreadPool> _worker_pool;
 };
 
