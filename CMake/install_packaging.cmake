@@ -274,11 +274,18 @@ endif()
 # Qt initializes its TLS backend even on a plain QHttpServer connection.
 # Put a matched OpenSSL pair beside both executables to avoid DLLs from PATH.
 if(WIN32 AND _ucrt64_prefix)
-    set(_pxview_ssl "${_ucrt64_prefix}/bin/libssl-3-x64.dll")
-    set(_pxview_crypto "${_ucrt64_prefix}/bin/libcrypto-3-x64.dll")
-    if(EXISTS "${_pxview_ssl}" AND EXISTS "${_pxview_crypto}")
-        file(COPY "${_pxview_ssl}" "${_pxview_crypto}" DESTINATION "${EXECUTABLE_OUTPUT_PATH}")
-        install(FILES "${_pxview_ssl}" "${_pxview_crypto}" DESTINATION bin)
+    set(_pxview_openssl_pc "${_ucrt64_prefix}/lib/pkgconfig/openssl.pc")
+    if(EXISTS "${_pxview_openssl_pc}")
+        file(STRINGS "${_pxview_openssl_pc}" _pxview_openssl_version REGEX "^Version:" LIMIT_COUNT 1)
+        if(NOT _pxview_openssl_version MATCHES "^Version:[ \t]*([0-9]+)\\.")
+            message(FATAL_ERROR "Cannot read the OpenSSL version from ${_pxview_openssl_pc}")
+        endif()
+        set(_pxview_openssl_major "${CMAKE_MATCH_1}")
+        set(_pxview_openssl_dlls
+            "${_ucrt64_prefix}/bin/libssl-${_pxview_openssl_major}-x64.dll"
+            "${_ucrt64_prefix}/bin/libcrypto-${_pxview_openssl_major}-x64.dll")
+        file(COPY ${_pxview_openssl_dlls} DESTINATION "${EXECUTABLE_OUTPUT_PATH}")
+        install(FILES ${_pxview_openssl_dlls} DESTINATION bin)
         install(FILES "${_ucrt64_prefix}/share/licenses/openssl/LICENSE"
             DESTINATION share/licenses/openssl)
     endif()
