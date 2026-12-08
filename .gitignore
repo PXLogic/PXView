@@ -33,6 +33,7 @@
 !/libusb
 !/mimalloc
 !/pxview-automation
+!/pxview-docs
 !/python
 !/sigrok-firmware
 !/sigrok-firmware-fx2lafw

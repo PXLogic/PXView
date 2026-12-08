@@ -4,17 +4,19 @@
 
 ## 自动构建和发布
 
-PXView Build 工作流（.github/workflows/build.yml）中的 developer-manual job 自动检出 PXLogic/PXView-Docs，默认使用 main 分支，按锁文件安装依赖，再以 NEXT_PUBLIC_BASE_PATH=/manual 构建完整站点。手动运行工作流时，可通过 docs_ref 输入指定文档分支、标签或提交 SHA；实际使用的文档提交记录在 job summary 中。
+PXView Build 工作流的 `developer-manual` 任务初始化 `pxview-docs` 子模块，使用待构建的 PXView 提交锁定的文档版本。构建引入子模块之前的 PXView 提交时，采用工作流所在提交锁定的版本。手动运行可通过 `docs_ref` 指定文档分支、标签或提交 SHA。实际使用的文档提交记录在任务摘要中。任务按锁文件安装依赖，再以 `NEXT_PUBLIC_BASE_PATH=/manual` 构建完整站点。
 
 文档只构建一次，生成 pxview-developer-manual artifact，由同一工作流的 Linux、macOS、Windows 安装包任务下载并解压安装。各平台安装步骤验证 HTML、静态资源、搜索索引和交互教程页面，Windows 额外检查最终打包目录。构建或验证失败时不发布缺失文档的安装包。
 
-doc/developer-manual.zip 是生成产物，已被 Git 忽略，不需要提交或手动更新。普通 PXView 构建不依赖 Node.js。修改文档仓库并推送后，下次 PXView 构建自动使用更新后的 main；文档发布本身不会触发 PXView 软件发布。
+`doc/developer-manual.zip` 是被 Git 忽略的生成产物。普通 PXView 构建不依赖 Node.js。要将文档仓库已推送的更新纳入安装包，从主仓库执行 `git submodule update --init --remote -- pxview-docs`，然后提交 `git add pxview-docs` 暂存的子模块指针。
 
 ## 本地开发
 
-若需要在本地测试完整手册，在文档仓库安装依赖后，从 PXView 根目录执行：
+从 PXView 根目录初始化文档子模块、安装依赖并生成完整手册。
 
 ```bash
+git submodule update --init -- pxview-docs
+(cd pxview-docs && pnpm install --frozen-lockfile)
 python tools/export_developer_manual.py pxview-docs doc/developer-manual.zip
 ```
 

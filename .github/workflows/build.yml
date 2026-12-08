@@ -8,9 +8,9 @@ on:
         required: false
         default: ''
       docs_ref:
-        description: 'PXView-Docs branch/tag/SHA (defaults to main)'
+        description: 'Override the pinned PXView-Docs revision with a branch/tag/SHA (optional)'
         required: false
-        default: 'main'
+        default: ''
       version:
         description: 'Version number for package naming (e.g. 1.5.4)'
         required: true
@@ -70,21 +70,42 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    outputs:
+      pxview_sha: ${{ steps.source.outputs.sha }}
     steps:
-      - name: Checkout packaging tools
+      - name: Checkout PXView build source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || (github.event_name == 'workflow_dispatch' && format('refs/heads/{0}', github.event.repository.default_branch) || github.sha) }}
+          persist-credentials: false
+          submodules: false
+
+      - name: Record the PXView revision and check for the docs pin
+        id: source
+        run: |
+          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if git ls-tree HEAD -- pxview-docs | grep -q '^160000 commit '; then
+            printf 'has_docs_pin=true\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout packaging tools for older PXView revisions
+        if: steps.source.outputs.has_docs_pin != 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           submodules: false
 
-      - name: Checkout PXView-Docs
-        uses: actions/checkout@v7
-        with:
-          repository: PXLogic/PXView-Docs
-          ref: ${{ inputs.docs_ref || 'main' }}
-          path: docs-source
-          persist-credentials: false
+      - name: Initialize the pinned PXView-Docs submodule
+        run: git submodule update --init --checkout -- pxview-docs
+
+      - name: Apply the requested docs revision override
+        if: inputs.docs_ref
+        env:
+          DOCS_REF: ${{ inputs.docs_ref }}
+        run: |
+          git -C pxview-docs fetch --no-tags -- origin "$DOCS_REF"
+          git -C pxview-docs checkout --detach FETCH_HEAD
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -97,13 +118,13 @@ jobs:
           version: '11.24.0'
 
       - name: Install documentation dependencies
-        working-directory: docs-source
+        working-directory: pxview-docs
         run: pnpm install --frozen-lockfile
 
       - name: Build complete offline manual
         run: |
-          python3 tools/export_developer_manual.py docs-source doc/developer-manual.zip
-          printf 'PXView-Docs revision: `%s`\n' "$(git -C docs-source rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/export_developer_manual.py pxview-docs doc/developer-manual.zip
+          printf 'PXView-Docs revision: `%s`\n' "$(git -C pxview-docs rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           python3 -m zipfile -t doc/developer-manual.zip
 
       - name: Upload shared manual
@@ -162,27 +183,10 @@ jobs:
       CCACHE_BASEDIR: ${{ github.workspace }}
 
     steps:
-      - name: Resolve ref
-        id: ref
-        env:
-          INPUT_REF: ${{ github.event.inputs.ref }}
-          EVENT_REF: ${{ github.ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [ -n "${INPUT_REF}" ]; then
-            REF="${INPUT_REF}"
-          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            REF="refs/heads/${DEFAULT_BRANCH}"
-          else
-            REF="${EVENT_REF}"
-          fi
-          echo "value=${REF}" >> "$GITHUB_OUTPUT"
-          echo "Resolved ref: ${REF}"
-
       - name: Checkout PXView repo
         uses: actions/checkout@v7
         with:
-          ref: ${{ steps.ref.outputs.value }}
+          ref: ${{ needs.developer-manual.outputs.pxview_sha }}
           submodules: recursive
           persist-credentials: false
 
@@ -651,27 +655,10 @@ jobs:
       #   的链接陈旧与否对本构建毫无影响。
       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
     steps:
-      - name: Resolve ref
-        id: ref
-        env:
-          INPUT_REF: ${{ github.event.inputs.ref }}
-          EVENT_REF: ${{ github.ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [ -n "${INPUT_REF}" ]; then
-            REF="${INPUT_REF}"
-          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            REF="refs/heads/${DEFAULT_BRANCH}"
-          else
-            REF="${EVENT_REF}"
-          fi
-          echo "value=${REF}" >> "$GITHUB_OUTPUT"
-          echo "Resolved ref: ${REF}"
-
       - name: Checkout PXView repo
         uses: actions/checkout@v7
         with:
-          ref: ${{ steps.ref.outputs.value }}
+          ref: ${{ needs.developer-manual.outputs.pxview_sha }}
           submodules: recursive
           persist-credentials: false
 
@@ -1535,27 +1522,10 @@ jobs:
             zip
             unzip
 
-      - name: Resolve ref
-        id: ref
-        env:
-          INPUT_REF: ${{ github.event.inputs.ref }}
-          EVENT_REF: ${{ github.ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [ -n "${INPUT_REF}" ]; then
-            REF="${INPUT_REF}"
-          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            REF="refs/heads/${DEFAULT_BRANCH}"
-          else
-            REF="${EVENT_REF}"
-          fi
-          echo "value=${REF}" >> "$GITHUB_OUTPUT"
-          echo "Resolved ref: ${REF}"
-
       - name: Checkout PXView repo
         uses: actions/checkout@v7
         with:
-          ref: ${{ steps.ref.outputs.value }}
+          ref: ${{ needs.developer-manual.outputs.pxview_sha }}
           submodules: recursive
           persist-credentials: false
 

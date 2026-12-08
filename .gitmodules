@@ -22,3 +22,7 @@
 [submodule "mimalloc"]
 	path = mimalloc
 	url = https://github.com/microsoft/mimalloc.git
+[submodule "pxview-docs"]
+	path = pxview-docs
+	url = https://github.com/PXLogic/PXView-Docs.git
+	branch = main
