@@ -197,7 +197,15 @@
     },
     {
         "id": "IDS_TOOLBAR_HELP_MANUAL",
-        "text": "手冊"
+        "text": "入門手冊"
+    },
+    {
+        "id": "IDS_TOOLBAR_HELP_DEVELOPER_MANUAL",
+        "text": "開發手冊"
+    },
+    {
+        "id": "IDS_TOOLBAR_HELP_DEVELOPER_MANUAL_OPEN_FAILED",
+        "text": "無法開啟本機開發手冊。"
     },
     {
         "id": "IDS_TOOLBAR_HELP_BUG",

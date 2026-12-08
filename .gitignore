@@ -243,3 +243,6 @@ desktop.ini
 
 # Test junk files
 test_junk.txt
+
+# Generated full offline Fumadocs export (CI artifact, not source)
+/doc/developer-manual.zip

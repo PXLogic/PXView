@@ -197,7 +197,15 @@
     },
     {
         "id": "IDS_TOOLBAR_HELP_MANUAL",
-        "text": "&Manual..."
+        "text": "&Quick Start Guide"
+    },
+    {
+        "id": "IDS_TOOLBAR_HELP_DEVELOPER_MANUAL",
+        "text": "&Developer Manual"
+    },
+    {
+        "id": "IDS_TOOLBAR_HELP_DEVELOPER_MANUAL_OPEN_FAILED",
+        "text": "Could not open the local developer manual."
     },
     {
         "id": "IDS_TOOLBAR_HELP_BUG",

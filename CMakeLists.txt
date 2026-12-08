@@ -166,7 +166,7 @@ add_subdirectory(PXView/pv/data)
 #-------------------------------------------------------------------------------
 # Compiles the Core layer sources (SigSession, DeviceAgent, Data layer, API
 # layer, utility, config) into a standalone static library that depends only
-# on Qt6::Core/Gui/Network/Concurrent/WebSockets (NOT Qt6::Widgets/Svg).
+# on Qt6::Core/Gui/Network/Concurrent/WebSockets/HttpServer (NOT Qt6::Widgets/Svg).
 # Q_OBJECT meta-object implementations for Core classes are generated here and
 # compiled into this library (PXVIEW_CORE_HEADERS_MOC), so both the GUI
 # executable and the console pxviewd daemon resolve them from pxview-core.

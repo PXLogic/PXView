@@ -7,6 +7,10 @@ on:
         description: 'Branch/tag/SHA to build (e.g. view_and_data, v1.5.4, abc123). Leave empty to use the repository default branch.'
         required: false
         default: ''
+      docs_ref:
+        description: 'PXView-Docs branch/tag/SHA (defaults to main)'
+        required: false
+        default: 'main'
       version:
         description: 'Version number for package naming (e.g. 1.5.4)'
         required: true
@@ -61,8 +65,58 @@ jobs:
       - name: Run portable integer type audit
         run: python3 tools/audit_portable_int_types.py
 
+  developer-manual:
+    name: Build offline Fumadocs manual
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout packaging tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          submodules: false
+
+      - name: Checkout PXView-Docs
+        uses: actions/checkout@v7
+        with:
+          repository: PXLogic/PXView-Docs
+          ref: ${{ inputs.docs_ref || 'main' }}
+          path: docs-source
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '11.24.0'
+
+      - name: Install documentation dependencies
+        working-directory: docs-source
+        run: pnpm install --frozen-lockfile
+
+      - name: Build complete offline manual
+        run: |
+          python3 tools/export_developer_manual.py docs-source doc/developer-manual.zip
+          printf 'PXView-Docs revision: `%s`\n' "$(git -C docs-source rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          python3 -m zipfile -t doc/developer-manual.zip
+
+      - name: Upload shared manual
+        uses: actions/upload-artifact@v7
+        with:
+          name: pxview-developer-manual
+          path: doc/developer-manual.zip
+          if-no-files-found: error
+          retention-days: 7
+
   linux:
     name: Linux Installer (x86_64)
+    needs: developer-manual
     if: ${{ github.event.inputs.targets == 'linux' || github.event.inputs.targets == 'both' || github.event.inputs.targets == 'all' || github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     permissions:
@@ -132,6 +186,12 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Download shared developer manual
+        uses: actions/download-artifact@v8
+        with:
+          name: pxview-developer-manual
+          path: doc
+
       # ccache 跨 run 增量编译：key 带 run_id 保证每次都能存（key 已存在时
       # actions/cache 会跳过保存），restore-keys 回退到最近一次的缓存，
       # 改动少的 push 绝大多数目标文件直接命中。macOS/Windows job 同理。
@@ -150,7 +210,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.QT_PREFIX }}
-          key: qt-${{ env.QT_VERSION }}-linux_gcc_64-ws-mm-sp-v1
+          key: qt-${{ env.QT_VERSION }}-linux_gcc_64-ws-mm-sp-httpserver-v1
 
       # 必须放在 Checkout 之后：基础版本号从 CMakeLists.txt 的 DS_VERSION_* 读，
       # 那是 bump_version.ps1 唯一需要维护的版本号来源。此前 workflow 里各自硬编码
@@ -319,7 +379,7 @@ jobs:
           fi
           python3 -m pip install aqtinstall
           aqt install-qt linux desktop ${{ env.QT_VERSION }} linux_gcc_64 \
-            -m qtwebsockets qtmultimedia qtserialport --outputdir ${{ env.QT_PREFIX }}
+            -m qtwebsockets qtmultimedia qtserialport qthttpserver --outputdir ${{ env.QT_PREFIX }}
           echo "=== Platform plugins before qtwayland build ==="
           ls -la ${{ env.QT_PREFIX }}/${{ env.QT_VERSION }}/gcc_64/plugins/platforms/ || true
 
@@ -378,6 +438,7 @@ jobs:
           cmake .. -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DENABLE_TAURI=ON \
+            -DPXVIEW_DEVELOPER_MANUAL=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_INSTALL_PREFIX=../install.dir/usr \
@@ -396,6 +457,13 @@ jobs:
 
       - name: Install
         run: cd build && ninja install
+
+      - name: Verify installed developer manual
+        run: |
+          test -s install.dir/usr/share/PXView/developer-manual/index.html
+          test -s install.dir/usr/share/PXView/developer-manual/api/search
+          test -d install.dir/usr/share/PXView/developer-manual/_next/static
+          test -s install.dir/usr/share/PXView/developer-manual/docs/hardware/interactive/index.html
 
       # ★ 判断 ccache 到底有没有生效只看这一步的输出：
       #   Direct 命中率高        = 健康；
@@ -548,6 +616,7 @@ jobs:
 
   mac:
     name: macOS (${{ matrix.arch }})
+    needs: developer-manual
     if: ${{ github.event.inputs.targets == 'mac' || github.event.inputs.targets == 'both' || github.event.inputs.targets == 'all' || github.event_name == 'push' || github.event_name == 'pull_request' }}
     permissions:
       contents: write
@@ -605,6 +674,12 @@ jobs:
           ref: ${{ steps.ref.outputs.value }}
           submodules: recursive
           persist-credentials: false
+
+      - name: Download shared developer manual
+        uses: actions/download-artifact@v8
+        with:
+          name: pxview-developer-manual
+          path: doc
 
       # ccache 跨 run 增量编译（同 Linux job 的说明）
       - name: Restore ccache
@@ -829,6 +904,7 @@ jobs:
           cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release \
             $OSX_ARCH_FLAG \
             -DENABLE_TAURI=ON \
+            -DPXVIEW_DEVELOPER_MANUAL=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
@@ -843,6 +919,13 @@ jobs:
 
       - name: Install
         run: cd build && ninja install
+
+      - name: Verify installed developer manual
+        run: |
+          test -s install.dir/PXView.app/Contents/Resources/share/PXView/developer-manual/index.html
+          test -s install.dir/PXView.app/Contents/Resources/share/PXView/developer-manual/api/search
+          test -d install.dir/PXView.app/Contents/Resources/share/PXView/developer-manual/_next/static
+          test -s install.dir/PXView.app/Contents/Resources/share/PXView/developer-manual/docs/hardware/interactive/index.html
 
       # ★ 判断 ccache 到底有没有生效只看这一步的输出：
       #   Direct 命中率高        = 健康；
@@ -1390,6 +1473,7 @@ jobs:
 
   windows:
     name: Windows x86_64 (MinGW)
+    needs: developer-manual
     if: ${{ github.event.inputs.targets == 'windows' || github.event.inputs.targets == 'all' || github.event_name == 'push' }}
     runs-on: windows-2022
     permissions:
@@ -1431,6 +1515,8 @@ jobs:
             mingw-w64-ucrt-x86_64-qt6-base
             mingw-w64-ucrt-x86_64-qt6-svg
             mingw-w64-ucrt-x86_64-qt6-websockets
+            mingw-w64-ucrt-x86_64-qt6-httpserver
+            mingw-w64-ucrt-x86_64-openssl
             mingw-w64-ucrt-x86_64-qt6-multimedia
             mingw-w64-ucrt-x86_64-qt6-serialport
             mingw-w64-ucrt-x86_64-glib2
@@ -1472,6 +1558,12 @@ jobs:
           ref: ${{ steps.ref.outputs.value }}
           submodules: recursive
           persist-credentials: false
+
+      - name: Download shared developer manual
+        uses: actions/download-artifact@v8
+        with:
+          name: pxview-developer-manual
+          path: doc
 
       # ccache 跨 run 增量编译（同 Linux job 的说明）
       - name: Restore ccache
@@ -1640,6 +1732,7 @@ jobs:
           cmake .. -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DENABLE_TAURI=ON \
+            -DPXVIEW_DEVELOPER_MANUAL=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_INSTALL_PREFIX=../install.dir \
@@ -1665,6 +1758,13 @@ jobs:
       - name: Install
         run: cd build && ninja install
 
+      - name: Verify installed developer manual
+        run: |
+          test -s install.dir/share/PXView/developer-manual/index.html
+          test -s install.dir/share/PXView/developer-manual/api/search
+          test -d install.dir/share/PXView/developer-manual/_next/static
+          test -s install.dir/share/PXView/developer-manual/docs/hardware/interactive/index.html
+
       # ★ 判断 ccache 到底有没有生效只看这一步的输出：
       #   Direct 命中率高        = 健康；
       #   Preprocessed 命中率高  = 退到了预处理器模式，每条边贵 5~10 倍；
@@ -1677,6 +1777,10 @@ jobs:
         run: |
           chmod +x window/copy-deps.sh
           bash window/package.sh
+
+          test -s package/developer-manual/index.html
+          test -s package/developer-manual/api/search
+          test -d package/developer-manual/_next/static
 
       - name: Verify pxviewd + pxview-cli bundle in package
         shell: bash
