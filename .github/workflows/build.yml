@@ -14,7 +14,7 @@ on:
       version:
         description: 'Version number for package naming (e.g. 1.5.4)'
         required: true
-        default: '1.6.8'
+        default: '1.6.9'
       targets:
         description: 'Which platforms to build (linux / mac / windows / both / all)'
         required: true
@@ -255,6 +255,16 @@ jobs:
             fi
             BASE="${MAJOR}.${MINOR}.${MICRO}"
             if [ "${GITHUB_REF}" = "refs/heads/dev" ]; then
+              if git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/tags/v${BASE}" "refs/tags/PXView_v${BASE}" >/dev/null; then
+                echo "ERROR: ${BASE} already has a stable tag; bump the dev base version before releasing an RC." >&2
+                exit 1
+              else
+                STATUS=$?
+                if [ "$STATUS" -ne 2 ]; then
+                  echo "ERROR: Failed to check stable tags (git exit $STATUS)." >&2
+                  exit 1
+                fi
+              fi
               # dev 通道 = <基础版本>-rc.<序号>：
               #   * 语义化版本上「上个正式版 < 1.6.6-rc.N < 1.6.6 正式版」—— 既高于
               #     上个正式版（Releases 页同日也排在它前面），又低于将来发布的正式
@@ -728,6 +738,16 @@ jobs:
             fi
             BASE="${MAJOR}.${MINOR}.${MICRO}"
             if [ "${GITHUB_REF}" = "refs/heads/dev" ]; then
+              if git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/tags/v${BASE}" "refs/tags/PXView_v${BASE}" >/dev/null; then
+                echo "ERROR: ${BASE} already has a stable tag; bump the dev base version before releasing an RC." >&2
+                exit 1
+              else
+                STATUS=$?
+                if [ "$STATUS" -ne 2 ]; then
+                  echo "ERROR: Failed to check stable tags (git exit $STATUS)." >&2
+                  exit 1
+                fi
+              fi
               # dev 通道 = <基础版本>-rc.<序号>：
               #   * 语义化版本上「上个正式版 < 1.6.6-rc.N < 1.6.6 正式版」—— 既高于
               #     上个正式版（Releases 页同日也排在它前面），又低于将来发布的正式
@@ -1582,6 +1602,16 @@ jobs:
             fi
             BASE="${MAJOR}.${MINOR}.${MICRO}"
             if [ "${GITHUB_REF}" = "refs/heads/dev" ]; then
+              if git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/tags/v${BASE}" "refs/tags/PXView_v${BASE}" >/dev/null; then
+                echo "ERROR: ${BASE} already has a stable tag; bump the dev base version before releasing an RC." >&2
+                exit 1
+              else
+                STATUS=$?
+                if [ "$STATUS" -ne 2 ]; then
+                  echo "ERROR: Failed to check stable tags (git exit $STATUS)." >&2
+                  exit 1
+                fi
+              fi
               # dev 通道 = <基础版本>-rc.<序号>：
               #   * 语义化版本上「上个正式版 < 1.6.6-rc.N < 1.6.6 正式版」—— 既高于
               #     上个正式版（Releases 页同日也排在它前面），又低于将来发布的正式

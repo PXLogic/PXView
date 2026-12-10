@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "pxview-agent"
-version = "1.6.8"
+version = "1.6.9"
 dependencies = [
  "env_logger",
  "log",

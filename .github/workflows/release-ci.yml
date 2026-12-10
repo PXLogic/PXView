@@ -1576,6 +1576,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PAT }}
         run: |
+          VERSION="${{ steps.assets.outputs.version }}"
+          BASE="${VERSION%-rc.*}"
+          if git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/tags/v${BASE}" "refs/tags/PXView_v${BASE}" >/dev/null; then
+            echo "ERROR: ${BASE} already has a stable tag; bump the dev base version before releasing an RC." >&2
+            exit 1
+          else
+            STATUS=$?
+            if [ "$STATUS" -ne 2 ]; then
+              echo "ERROR: Failed to check stable tags (git exit $STATUS)." >&2
+              exit 1
+            fi
+          fi
           TAG="PXView_v${{ steps.assets.outputs.version }}"
           SHA="${{ steps.target.outputs.sha }}"
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
