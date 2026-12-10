@@ -88,6 +88,12 @@ function(pv_add_qtest target_name)
 endfunction()
 
 # ==== Core layer tests ====
+pv_add_qtest(test_user_decoder_import
+    core/test_user_decoder_import.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/utility/path.cpp
+)
+set_tests_properties(test_user_decoder_import PROPERTIES TIMEOUT 20)
+
 pv_add_qtest(test_cursor_registry
     core/test_cursor_registry.cpp
     ${PXVIEW_INCLUDE_DIR}/pv/core/cursorregistry.cpp

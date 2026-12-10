@@ -32,6 +32,9 @@ namespace path{
 
     QString GetDirectoryName(QString path);
 
+    // Copy into a new directory; never overwrite an existing destination.
+    bool CopyDirectory(const QString &source, const QString &destination);
+
     std::string ToUnicodePath(QString path);
 }
 }

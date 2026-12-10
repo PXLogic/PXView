@@ -22,6 +22,10 @@
 
 #include "pv/utility/path.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
 namespace pv{
 namespace path{
 
@@ -38,6 +42,58 @@ namespace path{
             return path.left(lstdex);
         }
         return path;
+    }
+
+    bool CopyDirectory(const QString &source, const QString &destination)
+    {
+        const QFileInfo sourceInfo(source);
+        const QFileInfo targetInfo(QDir::cleanPath(QFileInfo(destination).absoluteFilePath()));
+        const QString src = sourceInfo.canonicalFilePath();
+        const QString parent = QFileInfo(targetInfo.absolutePath()).canonicalFilePath();
+        if (source.isEmpty() || destination.isEmpty() || !sourceInfo.isDir()
+            || sourceInfo.isSymLink() || sourceInfo.isJunction()
+            || src.isEmpty() || parent.isEmpty() || !QFileInfo(parent).isDir()
+            || targetInfo.exists() || targetInfo.isSymLink() || targetInfo.isJunction())
+            return false;
+
+        const QString dst = QDir(parent).filePath(targetInfo.fileName());
+#ifdef Q_OS_WIN
+        constexpr auto sensitivity = Qt::CaseInsensitive;
+#else
+        constexpr auto sensitivity = Qt::CaseSensitive;
+#endif
+        const QString prefix = src.endsWith('/') ? src : src + '/';
+        if (dst.compare(src, sensitivity) == 0 || dst.startsWith(prefix, sensitivity))
+            return false;
+
+        // Only descend into real directories, and never replace existing files.
+        const auto copy = [](auto &self, const QString &from, const QString &to) -> bool {
+            const auto entries = QDir(from).entryInfoList(
+                QDir::Dirs | QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+            if (!QFileInfo(from).isReadable())
+                return false;
+            for (const QFileInfo &entry : entries) {
+                const QString out = QDir(to).filePath(entry.fileName());
+                if (entry.isSymLink() || entry.isJunction())
+                    return false;
+                if (entry.isDir()) {
+                    if (!QDir().mkdir(out) || !self(self, entry.absoluteFilePath(), out))
+                        return false;
+                } else if (!entry.isFile() || !QFile::copy(entry.absoluteFilePath(), out)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        // Reserve the root before copying so an unsuccessful mkdir never
+        // triggers cleanup of a directory owned by someone else.
+        if (!QDir().mkdir(dst))
+            return false;
+        if (copy(copy, src, dst))
+            return true;
+        QDir(dst).removeRecursively();
+        return false;
     }
 
     std::string ToUnicodePath(QString path)

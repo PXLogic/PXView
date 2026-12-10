@@ -37,6 +37,8 @@
 
 #include "pv/core/appcontrol.h"
 #include "pv/config/appconfig.h"
+#include "pv/utility/path.h"
+#include <QFileInfo>
 #include "pv/data/decode/decoder.h"
 #include "pv/data/decode/decoderstatus.h"
 #include "pv/base/pxvdef.h"
@@ -2108,27 +2110,19 @@ void ProtocolDock::on_import_user_decoder() {
     return;
 
   QDir srcDir(dir);
-  QString targetDir = GetUserDecodersDir() + "/" + srcDir.dirName();
+  if (!QFileInfo(srcDir.filePath("__init__.py")).isFile()
+      || !QFileInfo(srcDir.filePath("pd.py")).isFile()) {
+    MsgBox::Show("错误", "请选择包含 __init__.py 和 pd.py 的解码器文件夹。");
+    return;
+  }
 
-  auto copyDir = [](auto &self, const QString &src, const QString &dst) -> bool {
-    QDir s(src);
-    if (!s.exists()) return false;
-    QDir d(dst);
-    if (!d.exists()) d.mkpath(".");
-    for (const QFileInfo &info : s.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot)) {
-      QString srcItem = info.filePath();
-      QString dstItem = dst + "/" + info.fileName();
-      if (info.isDir()) {
-        if (!self(self, srcItem, dstItem)) return false;
-      } else {
-        if (QFile::exists(dstItem)) QFile::remove(dstItem);
-        if (!QFile::copy(srcItem, dstItem)) return false;
-      }
-    }
-    return true;
-  };
+  const QString targetDir = QDir(GetUserDecodersDir()).filePath(srcDir.dirName());
+  if (QFileInfo::exists(targetDir)) {
+    MsgBox::Show("提示", "同名解码器已存在，请重新扫描或先移除原解码器。");
+    return;
+  }
 
-  if (copyDir(copyDir, dir, targetDir)) {
+  if (pv::path::CopyDirectory(dir, targetDir)) {
     reload_decoder_list();
     _pro_type_combo->setCurrentIndex(3);
     MsgBox::Show("提示", "解码器导入成功并已刷新！");
