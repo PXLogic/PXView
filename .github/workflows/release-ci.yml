@@ -1578,16 +1578,25 @@ jobs:
         run: |
           VERSION="${{ steps.assets.outputs.version }}"
           BASE="${VERSION%-rc.*}"
-          if git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/tags/v${BASE}" "refs/tags/PXView_v${BASE}" >/dev/null; then
-            echo "ERROR: ${BASE} already has a stable tag; bump the dev base version before releasing an RC." >&2
-            exit 1
-          else
-            STATUS=$?
-            if [ "$STATUS" -ne 2 ]; then
-              echo "ERROR: Failed to check stable tags (git exit $STATUS)." >&2
+          # Query exact stable refs via REST (also works in MSYS2 without git).
+          for STABLE_TAG in "v${BASE}" "PXView_v${BASE}"; do
+            HTTP_STATUS=$(curl -sSL --connect-timeout 15 --max-time 60 \
+              -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/ref/tags/${STABLE_TAG}") || {
+              echo "ERROR: Failed to query stable tag ${STABLE_TAG}." >&2
               exit 1
-            fi
-          fi
+            }
+            case "$HTTP_STATUS" in
+              200)
+                echo "ERROR: ${BASE} already has a stable tag; bump the dev base version before releasing an RC." >&2
+                exit 1 ;;
+              404) ;;
+              *)
+                echo "ERROR: Failed to check stable tag ${STABLE_TAG} (HTTP ${HTTP_STATUS})." >&2
+                exit 1 ;;
+            esac
+          done
           TAG="PXView_v${{ steps.assets.outputs.version }}"
           SHA="${{ steps.target.outputs.sha }}"
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
