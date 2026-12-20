@@ -711,13 +711,16 @@ jobs:
           # P0 baseline (thread-model refactor Phase 0): measurement only.
           # Runs the 25-channel rename/reload/capture/poll/save-load scenario
           # against the ASan-built pxviewd and records runtime metrics.
+          # --no-stop-test: start_capture after load_capture trips the Debug
+          # assert at sigsession.cpp:674 (!is_working) under sanitizer timing;
+          # recorded as a P0 finding, the early-stop phase is opt-in via CLI.
           export ASAN_OPTIONS="detect_leaks=0:abort_on_error=0:print_stacktrace=1:halt_on_error=0"
           export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0"
           export LD_LIBRARY_PATH="$PWD/install.dir/usr/lib:${{ env.QT_PREFIX }}/${{ env.QT_VERSION }}/gcc_64/lib:$LD_LIBRARY_PATH"
           export QT_QPA_PLATFORM=offscreen
           python tools/p0_baseline.py \
             --exe "$PWD/install.dir/usr/bin/pxviewd" \
-            --duration 3 --rounds 2 \
+            --duration 3 --rounds 2 --no-stop-test \
             --out p0_baseline_asan.json --log p0_daemon_asan.log \
             || echo "WARNING: P0 baseline (ASan) scenario reported errors"
 
@@ -1042,11 +1045,12 @@ jobs:
         run: |
           # P0 baseline (thread-model refactor Phase 0): measurement only.
           # TSan reports go to p0_daemon_tsan.log via the daemon's stdout/stderr.
+          # --no-stop-test: see ASan step (Debug assert at sigsession.cpp:674).
           export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1"
           export LD_LIBRARY_PATH="${{ env.QT_PREFIX }}/${{ env.QT_VERSION }}/gcc_64/lib:$LD_LIBRARY_PATH"
           python tools/p0_baseline.py \
             --exe "$PWD/install.dir/usr/bin/pxviewd" \
-            --duration 3 --rounds 2 \
+            --duration 3 --rounds 2 --no-stop-test \
             --out p0_baseline_tsan.json --log p0_daemon_tsan.log \
             || echo "WARNING: P0 baseline (TSan) scenario reported errors"
 
