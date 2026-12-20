@@ -411,17 +411,42 @@ void DecoderOptionsDlg::load_decoder_forms(QWidget *container)
 
 // 按字符自动匹配通道:候选文本 = 解码器通道的 name / id(如 I2C 的 "SCL" / "scl"),
 // 被匹配文本 = 信号名(如 "SCL"、"CH1_SCL")。两档策略:
-//   1) 不区分大小写的全等匹配(优先级高);
-//   2) 全等失败后退化为双向子串包含。
+//   1) 不区分大小写的全等匹配(优先级高,必选/可选通道都适用);
+//   2) 全等失败后,仅当 allow_substring 为 true(必选通道)时退化为
+//      “信号名按词边界包含通道关键字”。不反过来用关键字包含信号名:
+//      parallel 解码器的可选通道 d0..d31 会让 "d16"/"d20" 反向包含信号名
+//      "D1"/"D2",把无关的 D0..D7 误绑成高位。
 // 两类信号会被跳过:
 //   - occupied:当前文档里已被**其它解码器栈**绑定的信号(不抢别人已接的线,
 //     例如已经有一个 SPI 解码器绑了 rpi_CLK,新解码器应匹配到 uc_CLK);
 //   - taken:本次弹窗内已被前面通道自动占用的信号(一个信号只绑一个通道)。
 // 返回匹配到的信号 index,未匹配返回 -1。
+static bool contains_token(const QString &haystack, const QString &needle)
+{
+    if (haystack.isEmpty() || needle.isEmpty())
+        return false;
+
+    int from = 0;
+    while (true) {
+        const int pos = haystack.indexOf(needle, from, Qt::CaseInsensitive);
+        if (pos < 0)
+            return false;
+        const int end = pos + needle.length();
+        const bool left_ok =
+            (pos == 0) || !haystack.at(pos - 1).isLetterOrNumber();
+        const bool right_ok =
+            (end == haystack.length()) || !haystack.at(end).isLetterOrNumber();
+        if (left_ok && right_ok)
+            return true;
+        from = pos + 1;
+    }
+}
+
 static int auto_match_signal(const srd_channel *pdch,
                              const std::vector<std::shared_ptr<pv::data::SignalModel>> &sigs,
                              const std::set<int> &occupied,
-                             const std::set<int> &taken)
+                             const std::set<int> &taken,
+                             bool allow_substring)
 {
     if (!pdch)
         return -1;
@@ -453,7 +478,10 @@ static int auto_match_signal(const srd_channel *pdch,
         }
     }
 
-    // 第二档:双向子串包含(信号名含关键字,或关键字含信号名)。
+    if (!allow_substring)
+        return -1;
+
+    // 第二档:信号名按词边界包含关键字(只允许 sig_name 包含 key)。
     for (const QString &key : keys) {
         for (const auto &s : sigs) {
             if (!s || s->type() != SR_CHANNEL_LOGIC || !s->enabled())
@@ -462,10 +490,7 @@ static int auto_match_signal(const srd_channel *pdch,
             if (!is_available(idx))
                 continue;
             const QString sig_name = QString::fromStdString(s->name());
-            if (sig_name.isEmpty())
-                continue;
-            if (sig_name.contains(key, Qt::CaseInsensitive) ||
-                key.contains(sig_name, Qt::CaseInsensitive))
+            if (contains_token(sig_name, key))
                 return idx;
         }
     }
@@ -520,7 +545,7 @@ void DecoderOptionsDlg::collect_occupied_signals()
 
 DsComboBox* DecoderOptionsDlg::create_probe_selector(
     QWidget *parent, const data::decode::Decoder *dec,
-	const srd_channel *const pdch)
+	const srd_channel *const pdch, bool allow_substring_match)
 {
 	if (!dec || !_trace) return nullptr;
 	assert(dec);
@@ -551,11 +576,16 @@ DsComboBox* DecoderOptionsDlg::create_probe_selector(
 		}
 	}
 
-    if (binded_index == -1){
+    // 只有“从未绑定且未被用户显式置空”的通道才尝试自动匹配。
+    // 用户显式设为 "-" 的通道在 commit_decoder_probes() 中被记为
+    // explicitly unbound，重新打开对话框时保持 "-"，不再自动填充。
+    if (binded_index == -1 &&
+        !decoder->is_probe_explicitly_unbound(pdch)) {
         // 用户没手动指定通道时,尝试按字符自动匹配一个信号。
         // 已被其它解码器占用、或本次弹窗内已分配的信号都会跳过。
         const int matched = auto_match_signal(pdch, sigs, _occupied_signals,
-                                              _auto_bound_signals);
+                                              _auto_bound_signals,
+                                              allow_substring_match);
         int matched_dex = -1;
         if (matched != -1) {
             matched_dex = selector->findData(QVariant::fromValue(matched));
@@ -567,6 +597,13 @@ DsComboBox* DecoderOptionsDlg::create_probe_selector(
             // 打标记:让用户一眼看出这一项是自动猜出来的,可以手动改。
             selector->setToolTip(QObject::tr("已按字符自动匹配通道,请确认是否正确"));
             selector->setStyleSheet("QComboBox{color:#2e7d32;font-weight:bold;}");
+            // 用户手动改选后清除自动匹配样式(初始 setCurrentIndex 已在此
+            // 连接建立之前完成,不会误触发)。
+            connect(selector, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                    selector, [selector](int) {
+                        selector->setStyleSheet(QString());
+                        selector->setToolTip(QString());
+                    });
         }
         else {
             selector->setCurrentIndex(0);
@@ -672,7 +709,7 @@ void DecoderOptionsDlg::create_decoder_form(
 	// Add the mandatory channels
 	for(l = decoder->channels; l; l = l->next) {
 		const struct srd_channel *const pdch = (struct srd_channel *)l->data;
-		DsComboBox *const combo = create_probe_selector(parent, dec, pdch);
+		DsComboBox *const combo = create_probe_selector(parent, dec, pdch, true);
 
         const char *desc_str = nullptr;
         const char *lang_str = nullptr;
@@ -700,7 +737,9 @@ void DecoderOptionsDlg::create_decoder_form(
 	// Add the optional channels
 	for(l = decoder->opt_channels; l; l = l->next) {
 		const struct srd_channel *const pdch = (struct srd_channel *)l->data;
-		DsComboBox *const combo = create_probe_selector(parent, dec, pdch);
+		// 可选通道数量可能很多(如 parallel 的 d0..d31)，只允许全等匹配，
+		// 不做子串/词边界扩展，避免把无关信号自动填进剩余可选通道。
+		DsComboBox *const combo = create_probe_selector(parent, dec, pdch, false);
 		
         const char *desc_str = nullptr;
         const char *lang_str = nullptr;
@@ -1841,14 +1880,20 @@ void DecoderOptionsDlg::commit_decoder_probes(data::decode::Decoder *dec)
 			break;
 
         const int selection = p._combo->itemData(p._combo->currentIndex()).value<int>();
+        bool bound = false;
 
         for(auto s : sigs){
-            if(s->index() == selection) {
+            if(s && s->index() == selection) {
                 probe_map[p._pdch] = selection;
                 index_list.push_back(selection);
+                bound = true;
 				break;
 			}
-        }
+		}
+
+        // 显式设为 "-" 的通道记为“用户确认不绑定”，重新打开选项对话框时
+        // 不再对它执行自动字符匹配；绑定了信号的通道清除该标记。
+        dec->set_probe_explicitly_unbound(p._pdch, !bound);
 	}
 
 	dec->set_probes(probe_map);

@@ -199,7 +199,7 @@ private:
     void collect_occupied_signals();
 
     DsComboBox* create_probe_selector(QWidget *parent, const data::decode::Decoder *dec,
-            const srd_channel *const pdch);
+        const srd_channel *const pdch, bool allow_substring_match);
  
     void create_decoder_form(pv::data::decode::Decoder *dec,
             QWidget *parent, QFormLayout *form);

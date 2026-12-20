@@ -94,13 +94,21 @@ void Signal::set_colour(QColor colour) {
 }
 
 void Signal::on_appearance_changed() {
-  // 修复（MCP/GUI 不同步）：MCP configure_channel 改名等外部路径直接改
-  // Core SignalModel，不经过 Signal::set_name，而 header 绘制用的是
-  // Trace 缓存的 _name —— 重绘前必须从模型回读，否则画的是旧名。
+  // 修复（MCP/GUI 与 PXC 恢复不同步）：外部路径直接改 Core SignalModel
+  // （MCP configure_channel、PXC 加载写模型颜色/名称等），不经过
+  // Signal::set_name/set_colour，而 header 绘制用的是 Trace 缓存的
+  // _name/_colour —— 重绘前必须从模型回读，否则画的是旧值。
   if (_model) {
     const QString model_name = QString::fromStdString(_model->name());
     if (get_name() != model_name)
       Trace::set_name(model_name);
+
+    if (!_model->color().empty()) {
+      const QColor model_colour(QString::fromStdString(_model->color()));
+      if (model_colour.isValid() &&
+          (!_colour.isValid() || _colour.name() != model_colour.name()))
+        Trace::set_colour(model_colour);
+    }
   }
   if (_view) {
     _view->request_repaint();

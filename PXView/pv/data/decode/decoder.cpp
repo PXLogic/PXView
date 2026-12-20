@@ -29,6 +29,23 @@ void Decoder::set_probes(std::map<const srd_channel *, int> probes) {
      pxv_info("Decoder::set_probes probe '%s' -> %d", (*it).first->id, (*it).second);
   }
   _probes = probes;
+  // 重新绑定的通道不再属于“用户显式置空”。
+  for (auto &entry : _probes)
+    _unbound_probes.erase(entry.first);
+}
+
+bool Decoder::is_probe_explicitly_unbound(const srd_channel *const pdch) const {
+  assert(pdch);
+  return _unbound_probes.find(pdch) != _unbound_probes.end();
+}
+
+void Decoder::set_probe_explicitly_unbound(const srd_channel *const pdch,
+                                           bool unbound) {
+  assert(pdch);
+  if (unbound)
+    _unbound_probes.insert(pdch);
+  else
+    _unbound_probes.erase(pdch);
 }
   
 void Decoder::set_option(const char *id, GVariant *value)

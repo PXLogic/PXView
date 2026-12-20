@@ -76,6 +76,12 @@ public:
 
     void set_probes(std::map<const srd_channel*, int> probes);
 
+    // 用户显式将通道设为 "-"（不绑定）时记录在案：重新打开选项对话框时
+    // 不应再对该通道执行自动字符匹配。与“从未配置”的通道区分开。
+    bool is_probe_explicitly_unbound(const srd_channel *const pdch) const;
+
+    void set_probe_explicitly_unbound(const srd_channel *const pdch, bool unbound);
+
 	inline std::map<std::string, GVariant*>& options(){
         return _options;
     }
@@ -114,6 +120,8 @@ private:
 	const srd_decoder *const _decoder;
  
     std::map<const srd_channel*, int>   _probes;
+    // 用户显式置为 "-" 的通道（见 is_probe_explicitly_unbound）。
+    std::set<const srd_channel*>        _unbound_probes;
 	std::map<std::string, GVariant*>    _options;
     uint64_t        _decode_start;
     uint64_t        _decode_end;

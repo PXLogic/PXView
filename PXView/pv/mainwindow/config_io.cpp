@@ -27,6 +27,7 @@
 #include "pv/mainwindow/dock_manager.h"
 
 #include "pv/data/stack/decoderstack.h"
+#include "pv/data/model/signalmodel.h"
 #include "pv/data/document/sessiondocument.h"
 #include "pv/dock/protocoldock.h"
 #include "pv/dock/triggerdock.h"
@@ -717,6 +718,66 @@ bool MainWindowConfigIO::load_config_from_json(QJsonDocument &doc, bool &haveDec
     _wnd->session()->reload();
   }
 
+  // R2: 通道级触发类型、名称、颜色以及 DSO/Analog 模拟参数都必须写回
+  // reload() 之后的新 SignalModel。原先的 "load signal setting" 循环遍历的
+  // 是 View 尚未重建的旧 Signal：reload() 末尾的 signals_changed() 经
+  // broadcast_async 投递，同步代码执行期间 View 仍绑定旧 SignalModel，写旧
+  // Signal（set_trig / set_colour / set_name / set_zero_ratio /
+  // set_trig_ratio）只会落到已从 session 列表移除的旧模型；随后
+  // AllReplaced 重建 View 时新模型仍是默认值，触发设置、颜色、名称和
+  // DSO/Analog 零偏/触发电平因此丢失。
+  // 与 TabContext::apply_device_intent()、on_end_collect_work() 的 R2 补丁
+  // 保持一致。文件设备跳过 reload() 时模型即当前模型，同样适用；View 已有
+  // Signal 经 SignalModel 的 appearance_changed / trig_type_changed 同步，
+  // 重建后的新 Signal 则在 apply_model_properties()/构造函数中从模型读取。
+  if (sessionObj.contains("channel")) {
+    pv::TabContext *ctx = _wnd->current_context();
+    pv::data::SessionDocument *doc = ctx ? ctx->document() : nullptr;
+    if (doc) {
+      auto &models = _wnd->session()->get_signal_models();
+      for (const auto &ch : doc->get_channels()) {
+        std::shared_ptr<data::SignalModel> model;
+        for (const auto &m : models) {
+          if (!m)
+            continue;
+          if (m->index() == ch.index &&
+              (ch.type == 0 || m->type() == ch.type)) {
+            model = m;
+            break;
+          }
+        }
+        if (!model)
+          continue;
+
+        model->set_trig_type(ch.trig_type);
+
+        const QString chan_name = QString::fromStdString(ch.name).trimmed();
+        if (!chan_name.isEmpty())
+          model->set_name(chan_name.toStdString());
+
+        if (!ch.colour.empty() && ch.colour != "default") {
+          const QColor colour(QString::fromStdString(ch.colour));
+          if (colour.isValid())
+            model->set_color(colour.name().toStdString());
+        }
+
+        if (model->type() == SR_CHANNEL_DSO) {
+          // 配置里保存的是原始 ADC 值（ChannelConfig::zero_offset /
+          // trig_value），不是 [0,1] 比例。模型 setter 会同步写回设备，
+          // 重建后的 DsoSignal 经 load_settings() 从设备读回。
+          if (ch.zero_offset > 0)
+            model->set_zero_offset(static_cast<double>(ch.zero_offset));
+          if (ch.trig_value > 0)
+            model->set_trigger_value(static_cast<double>(ch.trig_value));
+        } else if (model->type() == SR_CHANNEL_ANALOG) {
+          // AnalogSignal 构造时直接读 model->zero_offset()。
+          if (ch.zero_offset > 0)
+            model->set_zero_offset(static_cast<double>(ch.zero_offset));
+        }
+      }
+    }
+  }
+
   // 视图密度（signalHeightScale）**不**从 .pxc 恢复：
   //   1) 自然键不匹配 —— 它是 per-tab 的，而 .pxc 是 per (driver, workMode)；
   //   2) 更关键的是，set_signalHeightScale() 会把值标记为"显式设置"，从而压住
@@ -748,88 +809,6 @@ bool MainWindowConfigIO::load_config_from_json(QJsonDocument &doc, bool &haveDec
         modes[e["ch"].toInt()] = (GlitchFilterMode)e["mode"].toInt();
       }
       _wnd->session()->restore_glitch_filter_config(thresholds, modes);
-    }
-  }
-
-  // load signal setting (view-layer colour/trigger/ratio)
-  if (mode == DSO) {
-    for (auto &s : _wnd->current_view()->get_own_signals()) {
-      for (const QJsonValue &value : sessionObj["channel"].toArray()) {
-        QJsonObject obj = value.toObject();
-
-        if (s->get_name() == obj["name"].toString() &&
-            s->get_type() == obj["type"].toDouble()) {
-          QString colourStr = obj["colour"].toString();
-          if (colourStr != "default")
-            s->set_colour(QColor(colourStr));
-
-          if (s->signal_type() == SR_CHANNEL_DSO) {
-            view::DsoSignal *dsoSig = (view::DsoSignal *)s.get();
-            dsoSig->load_settings();
-            double zr = obj["zero_offset"].toDouble();
-            if (zr > 0.0 && zr < 1.0)
-              dsoSig->set_zero_ratio(zr);
-            double tr = obj["trig_value"].toDouble();
-            if (tr > 0.0 && tr < 1.0)
-              dsoSig->set_trig_ratio(tr);
-            dsoSig->commit_settings();
-          }
-          break;
-        }
-      }
-    }
-  } else {
-    for (auto &s : _wnd->current_view()->get_own_signals()) {
-      for (const QJsonValue &value : sessionObj["channel"].toArray()) {
-        QJsonObject obj = value.toObject();
-        if ((s->get_index() == obj["index"].toInt()) &&
-            (s->get_type() == obj["type"].toInt())) {
-          QString chan_name = obj["name"].toString().trimmed();
-          if (chan_name == "") {
-            chan_name = QString::number(s->get_index());
-          }
-
-          QString colourStr = obj["colour"].toString();
-          if (colourStr != "default")
-            s->set_colour(QColor(colourStr));
-          s->set_name(chan_name);
-
-          view::LogicSignal *logicSig = nullptr;
-          logicSig = dynamic_cast<view::LogicSignal *>(s.get());
-          if (logicSig) {
-            logicSig->set_trig(obj["trig_type"].toInt());
-          }
-
-          if (s->signal_type() == SR_CHANNEL_DSO) {
-            view::DsoSignal *dsoSig = dynamic_cast<view::DsoSignal *>(s.get());
-            dsoSig->load_settings();
-            double zr = obj["zero_offset"].toDouble();
-            if (zr > 0.0 && zr < 1.0)
-              dsoSig->set_zero_ratio(zr);
-            double tr = obj["trig_value"].toDouble();
-            if (tr > 0.0 && tr < 1.0)
-              dsoSig->set_trig_ratio(tr);
-            dsoSig->commit_settings();
-          }
-
-          if (s->signal_type() == SR_CHANNEL_ANALOG) {
-            view::AnalogSignal *analogSig = dynamic_cast<view::AnalogSignal *>(s.get());
-            double zv = obj["zero_offset"].toDouble();
-            double ratio_z;
-            if (zv > 0.0 && zv < 1.0) {
-              ratio_z = zv;
-            } else if (zv == 0.0) {
-              ratio_z = 0.5;
-            } else {
-              ratio_z = analogSig->value2ratio(static_cast<int>(zv));
-            }
-            analogSig->set_zero_ratio(ratio_z);
-            analogSig->commit_settings();
-          }
-
-          break;
-        }
-      }
     }
   }
 
