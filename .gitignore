@@ -247,3 +247,6 @@ test_junk.txt
 
 # Generated full offline Fumadocs export (CI artifact, not source)
 /doc/developer-manual.zip
+
+# 本地多线程重构计划草案（仅本地参考，不入库）
+/doc/thread-model-refactor-plan.md
