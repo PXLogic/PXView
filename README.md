@@ -7,11 +7,27 @@ PXView is a Qt-based signal analysis software for [PXLogic](https://marrychip.co
 
 [<img src="PXView/icons/logo.png" alt="PXLogic" width="120">](https://marrychip.com)
 
+## Documentation
+
+Full documentation (user guide, MCP/Web API, decoder & driver development, release notes) is available online:
+
+- **中文文档** — <https://pxlogic.github.io/PXView-Docs/docs/>
+- **English Docs** — <https://pxlogic.github.io/PXView-Docs/en/docs/>
+- **Docs home** — <https://pxlogic.github.io/PXView-Docs/>
+
+## Screenshots
+
+![PXView main window with logic channels and I²C protocol decoding](doc/screenshots/main-window.png)
+
+| Glitch filter & device options | AI WebUI (MCP) |
+|:---:|:---:|
+| ![Glitch filter settings in PXView](doc/screenshots/glitch-filter.png) | ![PXView AI WebUI](doc/screenshots/ai-webui.png) |
+
 ## Key Features
 
 - **Multi-mode signal acquisition** — Logic analyzer, oscilloscope (DSO), and mixed-signal oscilloscope (MSO) modes with simultaneous digital and analog channel display
 - **220+ protocol decoders** — I²C, SPI, UART, CAN, PWM, USB, JTAG, I²S, Modbus, IR (NEC/RC5/RC6/SIRC), 1-Wire, SD card, and many more, with both Python and high-performance C implementations
-- **187+ hardware drivers** — Native support for PXLogic devices plus broad compatibility with Saleae Logic, ChronoVu LA, ASIX Sigma, FTDI-based analyzers, Hantek DSO, Rigol DS, and many other instruments via libsigrok
+- **89+ hardware drivers** — Native support for PXLogic devices plus broad compatibility with Saleae Logic, ChronoVu LA, ASIX Sigma, FTDI-based analyzers, Hantek DSO, Rigol DS, and many other instruments via libsigrok
 - **MCP (Model Context Protocol) server** — Built-in HTTP API server (port 10110) enabling AI tools like Claude Code, Codex, and OpenCode to control devices, capture signals, and decode protocols through natural language
 - **Headless mode** — Run `PXView --headless` for automated testing and CI/CD pipelines without a GUI, with full API access via MCP and WebSocket (port 10430)
 - **USB hotplug** — Cross-platform hotplug support with automatic device detection and reconnection
@@ -216,7 +232,7 @@ Included submodules (located at the repository root, alongside `libsigrok/`):
 
 | Submodule | Upstream Repository | Purpose |
 |-----------|-------------------|---------|
-| `libsigrok/` | `https://github.com/sigrokproject/libsigrok` (pxview-fork branch) | Upstream libsigrok 0.6.0 (187+ drivers) + PXLogic/sipeed-slogic drivers + sr_compat layer + CMake build |
+| `libsigrok/` | `https://github.com/sigrokproject/libsigrok` (pxview-fork branch) | Upstream libsigrok 0.6.0 (89+ drivers) + PXLogic/sipeed-slogic drivers + sr_compat layer + CMake build |
 | `libsigrokdecode/` | `https://github.com/sigrokproject/libsigrokdecode` (pxview-fork branch) | Upstream libsigrokdecode + C decoder subsystem (215+ C decoders + API framework, API v4) |
 | `sigrok-firmware/` | `git://sigrok.org/sigrok-firmware` | Redistributable firmware for ASIX Sigma + Sysclk LWLA (vendor-licensed) |
 | `sigrok-firmware-fx2lafw/` | `git://sigrok.org/sigrok-firmware-fx2lafw` | Open-source Cypress FX2 firmware source (GPLv2+, requires sdcc to compile) |
@@ -269,6 +285,7 @@ See the [MCP usage guide](doc/MCP与Web客户端使用指南.md) for detailed do
 
 ## Useful Links
 
+- [PXView Documentation / Wiki](https://pxlogic.github.io/PXView-Docs/) — Official online docs (中文 / English)
 - [PXLogic](https://marrychip.com) — Official website
 - [sigrok.org](https://sigrok.org) — Upstream sigrok project
 - [DreamSourceLab](https://www.dreamsourcelab.com) — DSView project
