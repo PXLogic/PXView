@@ -249,7 +249,8 @@ void DsoSignal::paint_mid(QPainter &p, int left, int right, QColor fore,
     const double samplerate = static_cast<double>(_data_source->cur_snap_samplerate());
 
     if (samplerate <= 0) {
-        pxv_warn("DsoSignal::paint_mid: samplerate <= 0, skipping paint");
+        if (PXV_VERBOSE_REPEAT_LOG)
+            pxv_dbg("DsoSignal::paint_mid: samplerate <= 0, skipping paint");
         return;
     }
 

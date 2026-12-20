@@ -86,6 +86,12 @@ QString dynamic_widget(QLayout *lay);
   void set_all_probes(bool set);
   void enable_max_probes();
   void build_dynamic_panel();
+  // 只重建"数字/模拟通道"方块网格（不碰通道模式单选按钮组）。
+  // 切换通道模式时 PXLogic 驱动会增删 sdi->channels，方块数量必须跟着变；
+  // 但整面板重建会 delete 单选按钮 → 文字抖动，故抽成局部刷新。
+  void rebuild_channel_labels(bool &has_digital, bool &has_analog,
+                              int &row_count, int &channel_line_height);
+  void refresh_channel_grid();
   void update_dynamic_panel_visibility(bool visible);
   void rebuild_bindings();
   void build_mode_section();
@@ -150,6 +156,10 @@ private:
   QWidget *_container_panel;
   QVBoxLayout *_container_lay;
   QWidget *_dynamic_panel;
+  // 通道方块网格指针：供 channel_check() 局部重建方块使用，避免整面板重建
+  // 导致的单选按钮文字抖动。全量重建时由 build_dynamic_panel() 置空。
+  QPointer<QGridLayout> _digital_grid;
+  QPointer<QGridLayout> _analog_grid;
   int _width;
   int _groupHeight1;
   int _groupHeight2;

@@ -1057,7 +1057,8 @@ void ViewportInteraction::update_edge_nav_buttons() {
   int sig_index = sig->get_index();
   uint64_t ring_count = snapshot->get_ring_sample_count();
   if (ring_count == 0) {
-    pxv_warn("ViewportInteraction: ring_sample_count==0, skipping edge nav");
+    if (PXV_VERBOSE_REPEAT_LOG)
+      pxv_dbg("ViewportInteraction: ring_sample_count==0, skipping edge nav");
     return;
   }
   uint64_t end = ring_count - 1;
@@ -1094,14 +1095,15 @@ void ViewportInteraction::navigate_to_edge(EdgeNavButton::Direction dir) {
 
   auto *snapshot = _viewport->hover_logic_signal()->data();
   if (!snapshot || snapshot->empty()) {
-    pxv_warn("ViewportInteraction::navigate_to_edge: no snapshot or empty data, skipping");
+    pxv_dbg("ViewportInteraction::navigate_to_edge: no snapshot or empty data, skipping");
     return;
   }
 
   int sig_index = _viewport->hover_logic_signal()->get_index();
   uint64_t ring_count = snapshot->get_ring_sample_count();
   if (ring_count == 0) {
-    pxv_warn("ViewportInteraction: ring_sample_count==0, skipping edge nav");
+    if (PXV_VERBOSE_REPEAT_LOG)
+      pxv_dbg("ViewportInteraction: ring_sample_count==0, skipping edge nav");
     return;
   }
   uint64_t end = ring_count - 1;

@@ -625,6 +625,23 @@ void Viewport::measure() {
       if (s->signal_type() == SR_CHANNEL_LOGIC) {
         view::LogicSignal *logicSig = (view::LogicSignal *)s.get();
 
+        // 热路径守卫：未采集/未打开文件时“无数据”是预期状态，不是异常。
+        // 直接跳过 measure()/edges()/edge() 的调用，而不是进去后每通道、
+        // 每帧走一次失败分支（鼠标移动 + 重绘可到 60Hz）。结果状态与
+        // measure() 返回 false 一致：清空上次测量值。
+        if (!logicSig->has_measure_data()) {
+          if (_action_type == NO_ACTION) {
+            _measure_type = NO_MEASURE;
+            _mm_width = View::Unknown_Str;
+            _mm_period = View::Unknown_Str;
+            _mm_freq = View::Unknown_Str;
+            _mm_duty = View::Unknown_Str;
+          } else if (_action_type == LOGIC_JUMP) {
+            _edge_hit = false;
+          }
+          continue;
+        }
+
         if (_action_type == NO_ACTION) {
           if (logicSig->measure(_mouse_point, _cur_sample, _nxt_sample,
                                 _thd_sample)) {

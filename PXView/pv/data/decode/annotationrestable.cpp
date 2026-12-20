@@ -391,20 +391,33 @@ const std::vector<QString> &AnnotationText::lines(int fmt) const {
 // ---------------------------------------------------------------------------
 
 std::shared_ptr<const AnnotationText>
-AnnotationResTable::intern(const std::string &key,
-                           std::vector<QString> src_lines, QString hex,
+AnnotationResTable::intern(const char *const *lines, const char *hex,
                            bool is_numeric) {
-	auto it = m_indexs.find(key);
-	if (it != m_indexs.end()) {
-		// 命中且文本仍存活 -> 复用同一个不可变对象（去重的意义所在）。
+	std::string key;
+	for (auto line = lines; line && *line; ++line) {
+		if (**line != '\n')
+			key.append(*line);
+	}
+	key.append(hex);
+
+	const auto it = m_indexs.lower_bound(key);
+	const bool found = it != m_indexs.end() && it->first == key;
+	if (found) {
 		if (std::shared_ptr<const AnnotationText> alive = it->second.lock())
 			return alive;
 	}
 
+	std::vector<QString> src_lines;
+	for (auto line = lines; line && *line; ++line) {
+		if (**line != '\n')
+			src_lines.push_back(QString::fromUtf8(*line));
+	}
 	auto text = std::make_shared<const AnnotationText>(
-	    std::move(src_lines), std::move(hex), is_numeric);
-	// weak_ptr：本表不持有所有权，文本一旦无人引用即自然过期。
-	m_indexs[key] = text;
+	    std::move(src_lines), is_numeric ? QString::fromUtf8(hex) : QString(), is_numeric);
+	if (found)
+		it->second = text;
+	else
+		m_indexs.emplace_hint(it, std::move(key), text);
 	return text;
 }
 

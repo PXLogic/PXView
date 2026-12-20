@@ -121,6 +121,10 @@ public:
 
     bool measure(const QPointF &p, uint64_t &index0, uint64_t &index1, uint64_t &index2);
 
+    /// 当前通道是否有可用于测量/边沿查找的数据（未采集或未打开文件时为
+    /// false）。供 Viewport 在热路径上提前跳过整轮 measure 调用。
+    bool has_measure_data() const;
+
     bool is_by_edge(const QPointF &p, uint64_t &index, int radius);
 
     bool edge(const QPointF &p, uint64_t &index, int radius);

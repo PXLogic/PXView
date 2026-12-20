@@ -112,21 +112,27 @@ void rasterize_logic_channel(
 
   double samplerate = snapshot ? snapshot->samplerate() : 0;
   if (!snapshot || snapshot->empty() || samplerate == 0) {
-    pxv_warn(
-        "rasterize_logic_channel: no data or samplerate==0, skipping paint");
+    // 无数据/无采样率是未采集或未打开文件时的预期状态：静默返回。
+    // 该函数在绘制热路径上，日志只能走编译期默认关闭的详细开关。
+    if (PXV_VERBOSE_REPEAT_LOG)
+      pxv_dbg(
+          "rasterize_logic_channel: no data or samplerate==0, skipping paint");
     return;
   }
 
   if (!snapshot->has_data(channel_index)) {
-    pxv_warn("rasterize_logic_channel: has_data false for index=%d, skipping "
-             "paint",
-             channel_index);
+    if (PXV_VERBOSE_REPEAT_LOG)
+      pxv_dbg("rasterize_logic_channel: has_data false for index=%d, skipping "
+              "paint",
+              channel_index);
     return;
   }
 
   uint64_t ring_cnt = snapshot->get_ring_sample_count();
   if (ring_cnt == 0) {
-    pxv_warn("rasterize_logic_channel: ring_sample_count==0, skipping paint");
+    if (PXV_VERBOSE_REPEAT_LOG)
+      pxv_dbg(
+          "rasterize_logic_channel: ring_sample_count==0, skipping paint");
     return;
   }
   if (end_align_sample >= ring_cnt)

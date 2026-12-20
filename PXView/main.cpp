@@ -293,6 +293,11 @@ int main(int argc, char *argv[])
 	}
 	if (logLevel != -1){
 		pxv_log_level(logLevel);
+	} else {
+		// 发布版默认只向终端输出 warning 及以上：未指定 -l 时，info/dbg
+		// 这类启动/悬停/重绘诊断不应刷满用户终端。调试时用 -l 3 / -l 4
+		// 显式打开；DEBUG_INFO 构建会在下面自动提升到 INFO。
+		pxv_log_level(XLOG_LEVEL_WARN);
 	}
 
 	#ifdef DEBUG_INFO

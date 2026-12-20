@@ -37,6 +37,7 @@ class AnnotationResTable;
 class DecoderStatus;
 
 struct srd_proto_data;
+struct srd_ann_item;
 
 namespace pv {
 namespace data {
@@ -56,6 +57,7 @@ class Annotation
 {
 public:
 	Annotation(const srd_proto_data *const pdata, DecoderStatus *status);
+	Annotation(const srd_ann_item &item, DecoderStatus *status);
     Annotation();
 	~Annotation();
 
@@ -90,6 +92,8 @@ public:
 	const std::vector<QString>& annotations(int fmt) const;
 
 private:
+	void set_text(const char *const *lines, const char *hex, DecoderStatus *status);
+
 	uint64_t 		_start_sample;
 	uint64_t 		_end_sample;
 	short 			_format;

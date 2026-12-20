@@ -98,10 +98,9 @@ private:
 // shared_ptr<const AnnotationText>，不再通过本表。
 class AnnotationResTable {
 public:
-    // 去重并返回不可变文本对象：key 相同的调用返回同一个对象。
-    std::shared_ptr<const AnnotationText> intern(const std::string &key,
-                                                 std::vector<QString> src_lines,
-                                                 QString hex, bool is_numeric);
+    // 先用原始 UTF-8 查重，只有新建不可变文本时才转换为 QString。
+    std::shared_ptr<const AnnotationText> intern(const char *const *lines,
+                                                 const char *hex, bool is_numeric);
 
     // 清空去重表（只清 weak_ptr，不释放文本）。
     void reset();

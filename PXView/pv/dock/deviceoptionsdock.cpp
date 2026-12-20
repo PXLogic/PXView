@@ -419,31 +419,7 @@ void DeviceOptionsDock::logic_probes(QVBoxLayout &layout) {
 
   int row1 = 0;
   int row2 = 0;
-  // vld_ch_num: "当前可启用的最大通道数".
-  //  - PXLogic used to expose this via the fork key SR_CONF_VLD_CH_NUM (deleted).
-  //    Different channel_modes mapped to different hardware resource caps
-  //    (32ch@250MHz / 16ch@500MHz / 8ch@1GHz).
-  //  - Now we derive the channel count from sdi->channels directly — the
-  //    driver's scan() callback already populates this with the maximum
-  //    available channels for the device. For PXLogic this equals the
-  //    profile's max channel count; for upstream drivers (fx2lafw/demo) it
-  //    is the full channel list.
-int vld_ch_num = 0;
-for (const GSList *l = _device_agent->get_channels(); l; l = l->next)
-vld_ch_num++;
-
-// DSLogic channel_mode may allow fewer simultaneous channels than the
-// physical channel list. Respect the driver's per-mode vld_num.
-if (_device_agent->driver_name() == QStringLiteral("DSLogic")) {
-int dslogic_vld_ch_num = 0;
-if (_device_agent->get_config_int32(SR_CONF_VLD_CH_NUM, dslogic_vld_ch_num) &&
-dslogic_vld_ch_num > 0)
-vld_ch_num = dslogic_vld_ch_num;
-}
-int cur_ch_num = 0;
-int contentHeight = 0;
-
-  _probes_checkBox_list.clear();
+  int contentHeight = 0;
 
   QFont contentFont = dock_font_content();
 
@@ -498,13 +474,6 @@ int contentHeight = 0;
     }
   }
 
-  // SR_CONF_VLD_CH_NUM fork key deleted — re-derive vld_ch_num from sdi->channels.
-  // (Already computed above, but this code path may reassign based on channel
-  // mode selection. For upstream drivers without channel_mode, the count from
-  // above is still valid.)
-  // No-op: vld_ch_num retains the value computed at the top of logic_probes().
-
-  int channel_columns = 8;
   int channel_line_height = 0;
 
   // --- Digital (ChannelType::Logic) channel group ---
@@ -526,6 +495,7 @@ int contentHeight = 0;
   digital_grid->setContentsMargins(0, 0, 0, 0);
   digital_grid->setSpacing(3);
   digital_lay->addWidget(digital_grid_widget);
+  _digital_grid = digital_grid;
 
   // --- ChannelType::Analog channel group ---
   QWidget *analog_group = new QWidget();
@@ -546,86 +516,11 @@ int contentHeight = 0;
   analog_grid->setContentsMargins(0, 0, 0, 0);
   analog_grid->setSpacing(3);
   analog_lay->addWidget(analog_grid_widget);
+  _analog_grid = analog_grid;
 
-  int digital_row = 0;
-  int digital_column = 0;
-  int analog_row = 0;
-  int analog_column = 0;
   bool has_digital = false;
   bool has_analog = false;
-  row2++;
-
-  for (const GSList *l = _device_agent->get_channels(); l; l = l->next) {
-    sr_channel *const probe = reinterpret_cast<sr_channel*>(l->data);
-
-    if (channel_enabled(probe))
-      cur_ch_num++;
-
-    // notify=false: we are inside build_dynamic_panel(), which is rebuilding
-    // this dock's own widgets. Letting SignalModel emit visibility_changed()
-    // here would re-enter View::signals_changed() (a synchronous full
-    // relayout) from the construction loop. The View is refreshed once
-    // afterwards by the DeviceOptionsUpdated broadcast.
-    if (cur_ch_num > vld_ch_num)
-      set_channel_enabled(probe, false, false);
-
-    // DSO channels (oscilloscope) are not part of LOGIC/MSO channel
-    // selection — Core (sigsession.cpp init_signals) skips them when
-    // building signal models for these modes. Keep a ChannelLabel alive
-    // (parented to this dock, hidden) so _probes_checkBox_list stays
-    // aligned 1:1 with get_channels() for commit_channels(), but do NOT
-    // add it to any visible grid — otherwise O0/O1 show up in the ChannelType::Analog
-    // Channel group (demo device, indices 13/14).
-    int cur_mode = _device_agent->get_work_mode();
-    const int probe_type = channel_type(probe);
-    bool is_dso_hidden = (probe_type == SR_CHANNEL_DSO &&
-                          (cur_mode == LOGIC || cur_mode == MSO));
-    bool is_analog = (probe_type == SR_CHANNEL_ANALOG ||
-                      probe_type == SR_CHANNEL_DSO);
-    ChannelLabel *ch_item = new ChannelLabel(
-        this, nullptr, probe->index,
-        is_analog ? ChannelLabel::ChannelType::Analog : ChannelLabel::ChannelType::Logic);
-
-    if (is_dso_hidden) {
-      ch_item->setVisible(false);
-      _probes_checkBox_list.push_back(ch_item->getCheckBox());
-      ch_item->getCheckBox()->setCheckState(channel_enabled(probe) ? Qt::Checked
-                                                                   : Qt::Unchecked);
-      continue;
-    }
-
-    if (is_analog) {
-      analog_grid->addWidget(ch_item, analog_row, analog_column++,
-                             Qt::AlignLeft | Qt::AlignTop);
-      has_analog = true;
-      if (analog_column == channel_columns) {
-        analog_column = 0;
-        analog_row++;
-        if (l->next != nullptr)
-          row2++;
-      }
-    } else {
-      digital_grid->addWidget(ch_item, digital_row, digital_column++,
-                              Qt::AlignLeft | Qt::AlignTop);
-      has_digital = true;
-      if (digital_column == channel_columns) {
-        digital_column = 0;
-        digital_row++;
-        if (l->next != nullptr)
-          row2++;
-      }
-    }
-
-    _probes_checkBox_list.push_back(ch_item->getCheckBox());
-    ch_item->getCheckBox()->setCheckState(channel_enabled(probe) ? Qt::Checked
-                                                                 : Qt::Unchecked);
-    channel_line_height = ch_item->height();
-  }
-
-  for (int c = 0; c < channel_columns; c++) {
-    digital_grid->setColumnStretch(c, 0);
-    analog_grid->setColumnStretch(c, 0);
-  }
+  rebuild_channel_labels(has_digital, has_analog, row2, channel_line_height);
 
   if (has_digital)
     layout.addWidget(digital_group);
@@ -690,6 +585,144 @@ int contentHeight = 0;
 #ifdef Q_OS_DARWIN
   _groupHeight2 += 5;
 #endif
+}
+
+void DeviceOptionsDock::rebuild_channel_labels(bool &has_digital,
+                                               bool &has_analog,
+                                               int &row_count,
+                                               int &channel_line_height) {
+  using namespace Qt;
+
+  // 复用 logic_probes() 已经创建的 digital/analog 网格容器。整面板被重建后
+  // 这两个指针由 build_dynamic_panel() 重新赋值，所以这里始终指向当前面板。
+  QGridLayout *digital_grid = _digital_grid.data();
+  QGridLayout *analog_grid = _analog_grid.data();
+  if (!digital_grid || !analog_grid) {
+    pxv_warn("%s", "rebuild_channel_labels: grid is null");
+    return;
+  }
+
+  // vld_ch_num: 当前可启用的最大通道数。fork 键 SR_CONF_VLD_CH_NUM 已删除，
+  // 改为从 sdi->channels 派生（demo/fx2lafw 为完整列表；DSLogic 特例取驱动值）。
+  int vld_ch_num = 0;
+  for (const GSList *l = _device_agent->get_channels(); l; l = l->next)
+    vld_ch_num++;
+  if (_device_agent->driver_name() == QStringLiteral("DSLogic")) {
+    int dslogic_vld_ch_num = 0;
+    if (_device_agent->get_config_int32(SR_CONF_VLD_CH_NUM,
+                                        dslogic_vld_ch_num) &&
+        dslogic_vld_ch_num > 0)
+      vld_ch_num = dslogic_vld_ch_num;
+  }
+
+  int cur_ch_num = 0;
+  const int channel_columns = 8;
+  int digital_row = 0;
+  int digital_column = 0;
+  int analog_row = 0;
+  int analog_column = 0;
+  has_digital = false;
+  has_analog = false;
+  row_count++;
+
+  // 1:1 对齐 get_channels() —— commit_channels()/refresh_channel_checks()
+  // 依赖该顺序；DSO 隐藏通道也要压入一个隐藏复选框占位。
+  _probes_checkBox_list.clear();
+
+  const int cur_mode = _device_agent->get_work_mode();
+  for (const GSList *l = _device_agent->get_channels(); l; l = l->next) {
+    sr_channel *const probe = reinterpret_cast<sr_channel *>(l->data);
+
+    if (channel_enabled(probe))
+      cur_ch_num++;
+
+    // notify=false: 构建本 dock 自己的控件时让 SignalModel 发
+    // visibility_changed() 会重入 View::signals_changed() 全量重排。
+    if (cur_ch_num > vld_ch_num)
+      set_channel_enabled(probe, false, false);
+
+    const int probe_type = channel_type(probe);
+    bool is_dso_hidden = (probe_type == SR_CHANNEL_DSO &&
+                          (cur_mode == LOGIC || cur_mode == MSO));
+    bool is_analog = (probe_type == SR_CHANNEL_ANALOG ||
+                      probe_type == SR_CHANNEL_DSO);
+    ChannelLabel *ch_item = new ChannelLabel(
+        this, nullptr, probe->index,
+        is_analog ? ChannelLabel::ChannelType::Analog
+                  : ChannelLabel::ChannelType::Logic);
+
+    if (is_dso_hidden) {
+      ch_item->setVisible(false);
+      _probes_checkBox_list.push_back(ch_item->getCheckBox());
+      ch_item->getCheckBox()->setCheckState(channel_enabled(probe) ? Qt::Checked
+                                                                   : Qt::Unchecked);
+      continue;
+    }
+
+    if (is_analog) {
+      analog_grid->addWidget(ch_item, analog_row, analog_column++,
+                             Qt::AlignLeft | Qt::AlignTop);
+      has_analog = true;
+      if (analog_column == channel_columns) {
+        analog_column = 0;
+        analog_row++;
+        if (l->next != nullptr)
+          row_count++;
+      }
+    } else {
+      digital_grid->addWidget(ch_item, digital_row, digital_column++,
+                              Qt::AlignLeft | Qt::AlignTop);
+      has_digital = true;
+      if (digital_column == channel_columns) {
+        digital_column = 0;
+        digital_row++;
+        if (l->next != nullptr)
+          row_count++;
+      }
+    }
+
+    _probes_checkBox_list.push_back(ch_item->getCheckBox());
+    ch_item->getCheckBox()->setCheckState(channel_enabled(probe) ? Qt::Checked
+                                                                 : Qt::Unchecked);
+    channel_line_height = ch_item->height();
+  }
+
+  for (int c = 0; c < channel_columns; c++) {
+    digital_grid->setColumnStretch(c, 0);
+    analog_grid->setColumnStretch(c, 0);
+  }
+}
+
+void DeviceOptionsDock::refresh_channel_grid() {
+  // 只替换通道方块（数字/模拟网格里的 ChannelLabel），不 delete 单选按钮组、
+  // 标题、按钮或 _dynamic_panel 本身 —— 消除"点击圆形按钮文字抖动"。
+  // 通道数变化时（PXLogic adjust_probes 增删 sdi->channels）必须走这里，
+  // 否则方块数量停留在旧模式。
+  if (!_digital_grid || !_analog_grid)
+    return;
+
+  // 清空旧方块：delete 网格里的所有 ChannelLabel（含其 QCheckBox 子控件）。
+  auto clear_grid = [](QGridLayout *grid) {
+    QLayoutItem *item = nullptr;
+    while ((item = grid->takeAt(0)) != nullptr) {
+      if (QWidget *w = item->widget()) {
+        w->setParent(nullptr);
+        delete w;
+      }
+      delete item;
+    }
+  };
+  clear_grid(_digital_grid.data());
+  clear_grid(_analog_grid.data());
+
+  bool has_digital = false;
+  bool has_analog = false;
+  int row2 = 0;
+  int channel_line_height = 0;
+  // 注：通道模式切换只增删逻辑通道，数字/模拟分组间的归属不变，分组的
+  // addWidget/可见性在 logic_probes() 初次构建时已定好；这里只替换方块本身，
+  // 不触碰分组容器 —— 避免任何布局层级变动带来的抖动。
+  rebuild_channel_labels(has_digital, has_analog, row2, channel_line_height);
 }
 
 void DeviceOptionsDock::set_all_probes(bool set) {
@@ -854,19 +887,29 @@ void DeviceOptionsDock::channel_check() {
     // 命令阶段：显式触发 Core 状态收敛（命令/通知拆分约定）。
     _session->apply_device_options();
 
-    // 命令收敛后只刷新勾选态 —— 绝不重建面板。
-    //  - 时机：切换通道模式时驱动只翻转 ch->enabled（demo 的 sdi->channels
-    //    恒为 scan() 建好的那批），SignalModel 要等 reload() 才按新集合重建
-    //    （reload 只为 enabled 的逻辑通道建模）。命令之前刷新会命中切换前
-    //    的旧模型，方块勾选态停留在旧通道数（16→8 仍亮 16 个）。
-    //  - 手段：通道面板的结构（通道列表 / 列数）与模式无关，
-    //    ChannelLabel::paintEvent 又是绘制时实时读 _box->isChecked()，
-    //    且 checkStateChanged 已接到 update()（deviceoptions.cpp），所以
-    //    setCheckState() 足以让亮/暗正确同步。
-    //    用 build_dynamic_panel() 刷新会 delete/new 整个 _dynamic_panel：
-    //    滚动位置丢失（回顶）+ 多次布局重排 → 可见抖动（参见 update_view()
-    //    对滚动位置的保存/恢复）。
-    refresh_channel_checks();
+    // 刷新手段取决于"通道数是否变化"，而不是一律只刷勾选态：
+    //  - PXLogic：config_set(CHANNEL_MODE) 内部调用 pxlogic_adjust_probes()
+    //    真正增删 sdi->channels（2→8、16→4 等）。面板 ChannelLabel 必须与
+    //    新通道列表重新 1:1 对齐，否则多出来的通道根本没有方块、减少的通道
+    //    残留旧方块 —— 这正是"选了 8 通道却只显示 0、1、看起来不对齐"的根因。
+    //    此时必须重建面板。
+    //  - demo：sdi->channels 恒为 scan() 建好的那批，切换模式只翻转
+    //    ch->enabled（通道数不变）。重建会 delete/new 整个 _dynamic_panel，
+    //    滚动回顶 + 布局抖动，所以只刷新勾选态即可。
+    int drv_count = 0;
+    for (const GSList *l = _device_agent->get_channels(); l; l = l->next)
+      drv_count++;
+    if (static_cast<int>(_probes_checkBox_list.size()) != drv_count) {
+      // 通道数变了（PXLogic 增删 sdi->channels）：只重建通道方块网格，
+      // 不碰单选按钮组/标题/按钮 —— 既能显示新通道数，又不触发文字抖动。
+      refresh_channel_grid();
+      try_resize_scroll();
+    } else {
+      // 通道数没变：仅同步勾选态即可（ChannelLabel::paintEvent 实时读
+      // _box->isChecked()，checkStateChanged 已接到 update()）。这样避免
+      // delete/new 整个 _dynamic_panel 造成的滚动回顶与布局抖动。
+      refresh_channel_checks();
+    }
 
     // 通知阶段：dock 重读驱动 / API 客户端推送。
     _session->broadcast_async<interface::DeviceOptionsUpdated>({});
@@ -1354,6 +1397,8 @@ void DeviceOptionsDock::build_dynamic_panel() {
       }
       idx++;
     }
+    _digital_grid = nullptr;
+    _analog_grid = nullptr;
     delete _dynamic_panel;
     _dynamic_panel = nullptr;
     _probes_checkBox_list.clear();

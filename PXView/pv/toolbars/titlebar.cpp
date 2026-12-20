@@ -574,42 +574,12 @@ bool TitleBar::ParentIsMaxsized() {
 void TitleBar::paintEvent(QPaintEvent *event) { QMenuBar::paintEvent(event); }
 
 void TitleBar::resizeEvent(QResizeEvent *event) {
-  pxv_info("TitleBar::resizeEvent old=%dx%d new=%dx%d minH=%d maxH=%d",
-           event->oldSize().width(), event->oldSize().height(),
-           event->size().width(), event->size().height(), minimumHeight(),
-           maximumHeight());
+  if (PXV_VERBOSE_REPEAT_LOG)
+    pxv_dbg("TitleBar::resizeEvent old=%dx%d new=%dx%d minH=%d maxH=%d",
+            event->oldSize().width(), event->oldSize().height(),
+            event->size().width(), event->size().height(), minimumHeight(),
+            maximumHeight());
   QMenuBar::resizeEvent(event);
-
-  // --- DIAGNOSTIC: Check if QSS has stripped font rendering strategy ---
-  {
-    QFont appFont = QApplication::font();
-    pxv_info("FONT DIAG: App font: family='%s' strategy=0x%x hinting=%d",
-             appFont.family().toUtf8().constData(),
-             static_cast<int>(appFont.styleStrategy()),
-             static_cast<int>(appFont.hintingPreference()));
-    if (_title) {
-      QFont titleFont = _title->font();
-      pxv_info("FONT DIAG: Title label font: family='%s' strategy=0x%x hinting=%d",
-               titleFont.family().toUtf8().constData(),
-               static_cast<int>(titleFont.styleStrategy()),
-               static_cast<int>(titleFont.hintingPreference()));
-    }
-    // Check first ribbon action button
-    if (!_categoryLayouts.isEmpty()) {
-      QHBoxLayout *layout = _categoryLayouts[0];
-      for (int i = 0; i < layout->count(); i++) {
-        QWidget *w = layout->itemAt(i)->widget();
-        if (w) {
-          QFont wf = w->font();
-          pxv_info("FONT DIAG: Ribbon btn[%d] font: family='%s' strategy=0x%x hinting=%d",
-                   i, wf.family().toUtf8().constData(),
-                   static_cast<int>(wf.styleStrategy()),
-                   static_cast<int>(wf.hintingPreference()));
-          break;
-        }
-      }
-    }
-  }
 
   QWidget *titleRow = findChild<QWidget *>(_enableRibbon ? "TitleRow" : "SubTitleRow");
   if (titleRow) {

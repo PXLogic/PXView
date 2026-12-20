@@ -27,6 +27,7 @@
 #include "pv/data/pulse_analyzer.h"
 #include "pv/data/snapshot/logicsnapshot.h"
 #include "pv/data/model/signalmodel.h"
+#include "pv/base/log.h"
 #include "pv/base/pxvdef.h"
 #include "pv/session/sigsession.h"
 #include "pv/view/renderer/rasterize.h"
@@ -134,7 +135,10 @@ void LogicSignal::paint_mid(QPainter &p, int left, int right, QColor fore,
     return;
   uint64_t ring_count = _data->get_ring_sample_count();
   if (ring_count == 0) {
-    pxv_warn("LogicSignal::paint_mid: ring_sample_count==0, skipping paint");
+    // 无数据是未采集/未打开文件时的预期状态，不是异常：静默返回。
+    // （原 pxv_warn 在鼠标移动/重绘热路径上 60Hz 刷屏并拖慢 GUI。）
+    if (PXV_VERBOSE_REPEAT_LOG)
+      pxv_dbg("LogicSignal::paint_mid: ring_sample_count==0, skipping paint");
     return;
   }
   uint64_t end_align_sample = ring_count - 1;
@@ -284,19 +288,26 @@ void LogicSignal::paint_type_options(QPainter &p, int right, const QPoint pt,
              static_cast<int>(edgeTrig_rect.right() - 5), static_cast<int>(edgeTrig_rect.bottom() - 5));
 }
 
+bool LogicSignal::has_measure_data() const {
+  if (!_data || _data->empty())
+    return false;
+  return _data->has_data(_model ? _model->index() : 0);
+}
+
 bool LogicSignal::measure(const QPointF &p, uint64_t &index0, uint64_t &index1,
                           uint64_t &index2) {
   const float gap = static_cast<float>(abs(p.y() - get_y()));
   if (gap < get_totalHeight() * 0.5) {
-    if (!_data || _data->empty() ||
-        !_data->has_data(_model ? _model->index() : 0)) {
-      pxv_warn("LogicSignal::measure: no data or has_data false, skipping");
+    if (!has_measure_data()) {
+      if (PXV_VERBOSE_REPEAT_LOG)
+        pxv_dbg("LogicSignal::measure: no data or has_data false, skipping");
       return false;
     }
 
     const uint64_t ring_count = _data->get_ring_sample_count();
     if (ring_count == 0) {
-      pxv_warn("LogicSignal: ring_sample_count==0, skipping edge/measure");
+      if (PXV_VERBOSE_REPEAT_LOG)
+        pxv_dbg("LogicSignal: ring_sample_count==0, skipping edge/measure");
       return false;
     }
     const uint64_t end = ring_count - 1;
@@ -349,13 +360,15 @@ bool LogicSignal::is_by_edge(const QPointF &p, uint64_t &index, int radius) {
   if (gap < get_totalHeight() * 0.5) {
     if (!_data || _data->empty() ||
         !_data->has_data(_model ? _model->index() : 0)) {
-      pxv_warn("LogicSignal::is_by_edge: no data or has_data false, skipping");
+      if (PXV_VERBOSE_REPEAT_LOG)
+        pxv_dbg("LogicSignal::is_by_edge: no data or has_data false, skipping");
       return false;
     }
 
     const uint64_t ring_count = _data->get_ring_sample_count();
     if (ring_count == 0) {
-      pxv_warn("LogicSignal: ring_sample_count==0, skipping edge/measure");
+      if (PXV_VERBOSE_REPEAT_LOG)
+        pxv_dbg("LogicSignal: ring_sample_count==0, skipping edge/measure");
       return false;
     }
     const uint64_t end = ring_count - 1;
@@ -408,13 +421,15 @@ bool LogicSignal::edge(const QPointF &p, uint64_t &index, int radius) {
   if (gap < get_totalHeight() * 0.5) {
     if (!_data || _data->empty() ||
         !_data->has_data(_model ? _model->index() : 0)) {
-      pxv_warn("LogicSignal::edge: no data or has_data false, skipping");
+      if (PXV_VERBOSE_REPEAT_LOG)
+        pxv_dbg("LogicSignal::edge: no data or has_data false, skipping");
       return false;
     }
 
     const uint64_t ring_count = _data->get_ring_sample_count();
     if (ring_count == 0) {
-      pxv_warn("LogicSignal: ring_sample_count==0, skipping edge/measure");
+      if (PXV_VERBOSE_REPEAT_LOG)
+        pxv_dbg("LogicSignal: ring_sample_count==0, skipping edge/measure");
       return false;
     }
     const uint64_t end = ring_count - 1;

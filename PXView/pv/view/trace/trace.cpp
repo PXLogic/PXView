@@ -135,7 +135,8 @@ void Trace::set_name(QString name)
 int Trace::get_index()
 {
     if(_index_list.size() == 0){
-        pxv_warn("Trace::get_index: _index_list is empty, returning 0");
+        if (PXV_VERBOSE_REPEAT_LOG)
+            pxv_dbg("Trace::get_index: _index_list is empty, returning 0");
         return 0;
     }
 

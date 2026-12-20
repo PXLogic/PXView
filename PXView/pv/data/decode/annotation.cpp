@@ -22,20 +22,11 @@
 
 #include <libsigrokdecode.h>
 
-#include <vector>
+#include <cstring>
 #include <stdexcept>
 
-#include "pv/base/log.h"
 #include "pv/data/decode/annotation.h"
-#include "pv/data/decode/annotationrestable.h"
-#include <cstring>
-#include <cassert>
-#include <cstring>
-#include <cstdlib>
-
-#include "pv/config/appconfig.h"
 #include "pv/data/decode/decoderstatus.h"
-#include "pv/base/pxvdef.h"
  
 
 namespace pv {
@@ -47,53 +38,32 @@ Annotation::Annotation(const srd_proto_data *const pdata, DecoderStatus *status)
 	if (!pdata) {
 		throw std::invalid_argument("Annotation: pdata is nullptr");
 	}
-	assert(pdata);
 	const srd_proto_data_annotation *const pda =
-		reinterpret_cast<const srd_proto_data_annotation*>(pdata->data);
+		static_cast<const srd_proto_data_annotation *>(pdata->data);
 	if (!pda) {
 		throw std::invalid_argument("Annotation: pda is nullptr");
 	}
-	assert(pda);
-	if (!status) {
-		throw std::invalid_argument("Annotation: status is nullptr");
-	}
-	assert(status);
-
 	_start_sample =	pdata->start_sample;
 	_end_sample	  =	pdata->end_sample;
 	_format 	= static_cast<short>(pda->ann_class);
     _type 		= static_cast<short>(pda->ann_type);
- 
-	// 收集原文与数值 hex（规则与旧实现一致），交给去重表换回一个不可变的
-	// AnnotationText。这里只借用 status 完成去重与数值标记，不保存它。
-	std::vector<QString> src_lines;
-	std::string key;
+	set_text(pda->ann_text, pda->str_number_hex, status);
+}
 
-    char **annotations = pda->ann_text;
-    while(annotations && *annotations) {
-		if ((*annotations)[0] != '\n'){
-			key.append(*annotations, strlen(*annotations));
-			src_lines.push_back(QString::fromUtf8(*annotations));
-		}		
-		annotations++;  
-	}
+Annotation::Annotation(const srd_ann_item &item, DecoderStatus *status)
+	: _start_sample(item.start_sample), _end_sample(item.end_sample),
+	  _format(static_cast<short>(item.ann_class)), _type(static_cast<short>(item.ann_type))
+{
+	set_text(item.ann_text, item.str_number_hex, status);
+}
 
-	QString hex;
-	bool is_numeric = false;
+void Annotation::set_text(const char *const *lines, const char *hex, DecoderStatus *status)
+{
+	if (!status)
+		throw std::invalid_argument("Annotation: status is nullptr");
 
-	if (pda->str_number_hex[0]){
-		//append numeric string
-		key.append(pda->str_number_hex, strlen(pda->str_number_hex));
-
-		//get numeric data
-		const int str_len = static_cast<int>(strlen(pda->str_number_hex));
-		if (str_len <= DECODER_MAX_DATA_BLOCK_LEN){
-			hex = QString::fromUtf8(pda->str_number_hex, str_len);
-			is_numeric = true;
-		}
-	}
-
-	_text = status->m_resTable.intern(key, std::move(src_lines), hex, is_numeric);
+	const bool is_numeric = *hex && std::strlen(hex) <= DECODER_MAX_DATA_BLOCK_LEN;
+	_text = status->m_resTable.intern(lines, hex, is_numeric);
 
 	// 数值标记只增不减，语义与旧的 "|= is_numeric" 等价：条目存在即代表
 	// 本解码轮次已经出现过数值，而 clear() 会同时清表与标记。

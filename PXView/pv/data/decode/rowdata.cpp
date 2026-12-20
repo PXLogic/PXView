@@ -441,8 +441,7 @@ bool RowData::emplace_annotation(const srd_proto_data *pdata, DecoderStatus *sta
 }
 
 // 方案 E: 批量落库。items 属于同一行（调用方已按行分组），内部只获取一次
-// _visitor_mutex，为每个 item 在栈上构造 srd_proto_data 视图（pdo 置 nullptr）
-// 后逐个 emplace，最终 _annotations 序列与逐注解路径完全一致。
+// _visitor_mutex，直接从批量条目构造注解。
 bool RowData::emplace_annotations(
     const std::vector<const srd_ann_item *> &items, DecoderStatus *status) {
   if (items.empty())
@@ -458,20 +457,7 @@ bool RowData::emplace_annotations(
       if (!it)
         continue;
 
-      srd_proto_data pdata{};
-      srd_proto_data_annotation pda{};
-      pdata.start_sample = it->start_sample;
-      pdata.end_sample = it->end_sample;
-      pdata.pdo = nullptr;  // Annotation 不使用 pdata->pdo
-      pdata.data = &pda;
-      pda.ann_class = it->ann_class;
-      pda.ann_type = it->ann_type;
-      pda.ann_text = const_cast<char**>(it->ann_text);
-      pda.numberic_value = it->numberic_value;
-      std::copy_n(it->str_number_hex, sizeof(pda.str_number_hex),
-                  pda.str_number_hex);
-
-      _annotations.emplace_back(&pdata, status);
+      _annotations.emplace_back(*it, status);
       apply_annotation_stats(_annotations.back());
     }
     return true;
