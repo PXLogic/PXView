@@ -21,6 +21,19 @@ The workload mirrors the #23 report and the plan's Phase 0 exit criteria:
       data_mutex hold times (feed / refresh / other), check_update lock-skip
       counts, reload latency, capture start/stop latency, main-thread UI lag.
 
+Expanded P1 phases (``--full`` or individual flags; off by default so the CI
+baseline stays short):
+
+  * ``--decoders``           decoders before/during capture, live add,
+                             add/remove cycles, get_analyzer_results polling
+  * ``--filters``            glitch filter + signal invert captures
+  * ``--export``             export_raw_data (csv/binary/vcd) + data table CSV
+  * ``--rename-save-stress`` renames concurrent with save_capture +
+                             get_analyzer_options (rename race stress)
+  * ``--mode-switch``        cycle all supported work modes (Logic/DSO/
+                             Analog/MSO) with a rename per mode
+  * ``--soak-rounds N``      repeated timed capture / early-stop rounds
+
 No race is fixed here; the script only measures and records.
 
 Usage
@@ -196,6 +209,309 @@ def rename_all_channels(client: McpClient, count: int, suffix: str = "") -> List
     return failed
 
 
+
+# ---------------------------------------------------------------------------
+# Expanded P1 phases (--full or individual flags): measure only.
+# ---------------------------------------------------------------------------
+
+def fetch_metrics(client: McpClient) -> Dict[str, Any]:
+    try:
+        status = client.get_session_status(timeout=60.0, include="metrics")
+        if isinstance(status, dict):
+            return status.get("runtimeMetrics", {}) or {}
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def settle_capture(client: McpClient, timeout_s: float = 60.0) -> Optional[str]:
+    deadline = time.time() + timeout_s
+    state: Optional[str] = None
+    while time.time() < deadline:
+        try:
+            st = client.get_capture_status(timeout=30.0)
+            state = (st or {}).get("state")
+        except Exception:  # noqa: BLE001
+            state = None
+        if state not in ("capturing", "starting", "paused"):
+            return state
+        time.sleep(0.1)
+    return state
+
+
+def simple_capture(client: McpClient, device_id: str, channels: List[int],
+                   sample_rate: int, duration: float) -> Optional[str]:
+    client.start_capture(
+        device_id,
+        {"digitalChannels": channels, "digitalSampleRate": sample_rate},
+        {"timedCaptureMode": {"durationSeconds": duration}},
+        timeout=120.0,
+    )
+    wait = max(duration * 20.0, 60.0)
+    client.wait_capture(timeout_seconds=wait, timeout=wait + 30.0)
+    return settle_capture(client)
+
+
+def _analyzer_id(result: Any) -> str:
+    if isinstance(result, dict):
+        for k in ("instance_id", "id", "analyzerId"):
+            if result.get(k):
+                return str(result[k])
+    return str(result)
+
+
+def phase_decoders(client: McpClient, device_id: str, channels: List[int],
+                   sample_rate: int) -> Dict[str, Any]:
+    """P1: decoders present during capture + live add + add/remove cycles."""
+    out: Dict[str, Any] = {"added": [], "removed": 0, "results_calls": 0,
+                           "errors": [], "live_add_errors": []}
+    specs = [("pwm_c", {"data": 0}), ("counter_c", {"data": 1}),
+             ("i2c", {"scl": 2, "sda": 3})]
+    ids: List[str] = []
+    for name, cmap in specs:
+        try:
+            aid = _analyzer_id(client.add_analyzer(
+                name, {"channelMap": cmap}, timeout=60.0))
+            ids.append(aid)
+            out["added"].append({"name": name, "id": aid})
+        except Exception as exc:  # noqa: BLE001
+            out["errors"].append(f"add {name}: {type(exc).__name__}: {exc}")
+
+    try:
+        client.start_capture(
+            device_id,
+            {"digitalChannels": channels, "digitalSampleRate": sample_rate},
+            {"timedCaptureMode": {"durationSeconds": 2}},
+            timeout=120.0,
+        )
+        time.sleep(0.4)
+        try:
+            aid = _analyzer_id(client.add_analyzer(
+                "timing_c", {"channelMap": {"data": 4}}, timeout=60.0))
+            ids.append(aid)
+            out["added"].append({"name": "timing_c", "id": aid, "live": True})
+        except Exception as exc:  # noqa: BLE001
+            out["live_add_errors"].append(f"{type(exc).__name__}: {exc}")
+        for _ in range(8):
+            time.sleep(0.25)
+            for aid in list(ids):
+                try:
+                    client.get_analyzer_results(aid, max_count=100, timeout=30.0)
+                    out["results_calls"] += 1
+                except Exception as exc:  # noqa: BLE001
+                    out["errors"].append(f"results {aid}: {type(exc).__name__}: {exc}")
+        client.wait_capture(timeout_seconds=120, timeout=150)
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"capture: {type(exc).__name__}: {exc}")
+    settle_capture(client)
+
+    for _ in range(5):
+        for aid in list(ids):
+            try:
+                client.remove_analyzer(aid, timeout=60.0)
+                out["removed"] += 1
+            except Exception as exc:  # noqa: BLE001
+                out["errors"].append(f"remove {aid}: {type(exc).__name__}: {exc}")
+        ids = []
+        for name, cmap in specs[:2]:
+            try:
+                aid = _analyzer_id(client.add_analyzer(
+                    name, {"channelMap": cmap}, timeout=60.0))
+                ids.append(aid)
+                out["added"].append({"name": name, "id": aid})
+            except Exception as exc:  # noqa: BLE001
+                out["errors"].append(f"readd {name}: {type(exc).__name__}: {exc}")
+    for aid in list(ids):
+        try:
+            client.remove_analyzer(aid, timeout=60.0)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        client.clear_all_decoders(timeout=30.0)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def phase_filters(client: McpClient, device_id: str, channels: List[int],
+                  sample_rate: int) -> Dict[str, Any]:
+    """P1: glitch filter + signal invert exercise FilterProcessor::_filter_pool."""
+    out: Dict[str, Any] = {"errors": []}
+    subset = channels[:4]
+    try:
+        client.configure_glitch_filter(
+            channels=subset, thresholds=[5, 10, 20, 40], timeout=60.0)
+        out["glitch_capture_state"] = simple_capture(
+            client, device_id, channels, sample_rate, 0.5)
+        time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"glitch: {type(exc).__name__}: {exc}")
+    try:
+        client.configure_signal_invert(
+            channels=channels[:2], invert_states=[True, False], timeout=60.0)
+        out["invert_capture_state"] = simple_capture(
+            client, device_id, channels, sample_rate, 0.5)
+        time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"invert: {type(exc).__name__}: {exc}")
+    for kwargs in ({"channels": []}, None):
+        try:
+            client.configure_glitch_filter(**kwargs, timeout=30.0) if kwargs else None
+            if kwargs is None:
+                client.configure_signal_invert(channels=[], timeout=30.0)
+        except Exception as exc:  # noqa: BLE001
+            out["errors"].append(f"clear: {type(exc).__name__}: {exc}")
+    return out
+
+
+def phase_export(client: McpClient, channels: List[int]) -> Dict[str, Any]:
+    """P1: export_raw_data (csv/binary/vcd) + export_data_table_csv."""
+    out: Dict[str, Any] = {"errors": [], "durations_s": {}}
+    tmpdir = tempfile.mkdtemp(prefix="pxview_p0_export_")
+    for fmt in ("csv", "binary", "vcd"):
+        t0 = time.time()
+        try:
+            client.export_raw_data(fmt, tmpdir, digital_channels=channels,
+                                   timeout=300.0)
+            out["durations_s"][fmt] = round(time.time() - t0, 3)
+        except Exception as exc:  # noqa: BLE001
+            out["errors"].append(f"export_raw {fmt}: {type(exc).__name__}: {exc}")
+    aid = None
+    try:
+        aid = _analyzer_id(client.add_analyzer(
+            "pwm_c", {"channelMap": {"data": 0}}, timeout=60.0))
+        time.sleep(0.5)
+        t0 = time.time()
+        client.export_data_table_csv(
+            os.path.join(tmpdir, "table.csv"), analyzer_id=aid, timeout=300.0)
+        out["durations_s"]["table_csv"] = round(time.time() - t0, 3)
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"export_table: {type(exc).__name__}: {exc}")
+    finally:
+        if aid:
+            try:
+                client.remove_analyzer(aid, timeout=60.0)
+            except Exception:  # noqa: BLE001
+                pass
+    return out
+
+
+def phase_rename_save_stress(client: McpClient, url: str, channels: List[int],
+                             seconds: float) -> Dict[str, Any]:
+    """P1: renames (reload) concurrent with async save + get_analyzer_options."""
+    out: Dict[str, Any] = {"renames": 0, "saves": 0, "errors": []}
+    tmpdir = tempfile.mkdtemp(prefix="pxview_p0_stress_")
+    stop = threading.Event()
+
+    def saver() -> None:
+        try:
+            c = McpClient(url=url, timeout=120.0, max_retries=2, retry_delay=0.5)
+            c.connect()
+        except Exception as exc:  # noqa: BLE001
+            out["errors"].append(f"saver connect: {exc}")
+            return
+        j = 0
+        while not stop.is_set():
+            try:
+                c.save_capture(os.path.join(tmpdir, f"s{j}.pxc"), timeout=120.0)
+                c.get_analyzer_options("i2c", timeout=60.0)
+                j += 1
+            except Exception as exc:  # noqa: BLE001
+                out["errors"].append(f"saver: {type(exc).__name__}: {exc}")
+                break
+        out["saves"] = j
+        try:
+            c.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
+
+    t = threading.Thread(target=saver, daemon=True, name="p0-saver")
+    t.start()
+    t0 = time.time()
+    n = 0
+    try:
+        while time.time() - t0 < seconds and n < 500:
+            client.configure_channel(n % max(len(channels), 1),
+                                     name=f"P0_STRESS_{n:04d}", timeout=60.0)
+            n += 1
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"rename: {type(exc).__name__}: {exc}")
+    out["renames"] = n
+    stop.set()
+    t.join(timeout=60.0)
+    return out
+
+
+def phase_mode_switch(client: McpClient, device_id: str,
+                      channels: List[int]) -> Dict[str, Any]:
+    """P1: cycle every supported work mode; rename a channel per mode."""
+    out: Dict[str, Any] = {"modes": None, "visited": [], "errors": []}
+    try:
+        modes = client.get_supported_work_modes(timeout=60.0)
+        out["modes"] = modes
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"get_supported_work_modes: {type(exc).__name__}: {exc}")
+        return out
+    for m in modes or [0]:
+        try:
+            client.switch_work_mode(mode=m, timeout=60.0)
+            got = client.get_work_mode(timeout=60.0)
+            cnt = 0
+            try:
+                cnt = len(client.get_channels(timeout=60.0))
+            except Exception as exc:  # noqa: BLE001
+                out["errors"].append(f"get_channels mode {m}: {type(exc).__name__}: {exc}")
+            if cnt:
+                try:
+                    client.configure_channel(0, name=f"P0_MODE_{m}", timeout=60.0)
+                except Exception as exc:  # noqa: BLE001
+                    out["errors"].append(f"rename mode {m}: {type(exc).__name__}: {exc}")
+            out["visited"].append({"mode": m, "got": got, "channels": cnt})
+        except Exception as exc:  # noqa: BLE001
+            out["errors"].append(f"switch mode {m}: {type(exc).__name__}: {exc}")
+    try:
+        client.switch_work_mode(mode=0, timeout=60.0)
+        if channels:
+            client.configure_channel(0, name="P0_SIG_00", timeout=60.0)
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"restore logic: {type(exc).__name__}: {exc}")
+    return out
+
+
+def phase_soak(client: McpClient, device_id: str, channels: List[int],
+               sample_rate: int, rounds: int) -> Dict[str, Any]:
+    """P1: repeated timed capture / early stop rounds (state machine soak)."""
+    out: Dict[str, Any] = {"rounds": rounds, "completed": 0, "stopped_early": 0,
+                           "states": [], "errors": []}
+    for i in range(rounds):
+        try:
+            if i % 2 == 0:
+                st = simple_capture(client, device_id, channels, sample_rate, 0.3)
+                out["completed"] += 1
+            else:
+                client.start_capture(
+                    device_id,
+                    {"digitalChannels": channels,
+                     "digitalSampleRate": sample_rate},
+                    {"timedCaptureMode": {"durationSeconds": 30}},
+                    timeout=120.0,
+                )
+                time.sleep(0.25)
+                client.stop_capture(timeout=60.0)
+                st = settle_capture(client, 30.0)
+                out["stopped_early"] += 1
+            out["states"].append(st)
+            if st not in ("completed", "idle", "stopped"):
+                out["errors"].append(f"round {i}: state={st}")
+            if i % 4 == 3 and channels:
+                client.configure_channel(i % len(channels),
+                                         name=f"P0_SOAK_{i:02d}", timeout=60.0)
+        except Exception as exc:  # noqa: BLE001
+            out["errors"].append(f"round {i}: {type(exc).__name__}: {exc}")
+            break
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="PXView P0 baseline scenario")
     ap.add_argument("--exe", default=os.environ.get("PXVIEW_EXE_PATH", ""),
@@ -218,6 +534,24 @@ def main() -> int:
     ap.add_argument("--stop-test", action=argparse.BooleanOptionalAction,
                     default=True,
                     help="start a long capture and stop it early (stop latency)")
+    # Expanded P1 phases (off by default so the CI baseline stays short).
+    ap.add_argument("--full", action="store_true",
+                    help="enable all expanded P1 phases (decoders, filters, "
+                         "export, rename+save stress, mode switch, soak)")
+    ap.add_argument("--decoders", action="store_true",
+                    help="P1: decoders during capture / live add / add-remove cycles")
+    ap.add_argument("--filters", action="store_true",
+                    help="P1: glitch filter + signal invert captures")
+    ap.add_argument("--export", action="store_true",
+                    help="P1: export_raw_data + export_data_table_csv")
+    ap.add_argument("--rename-save-stress", action="store_true",
+                    help="P1: renames concurrent with save_capture/get_analyzer_options")
+    ap.add_argument("--stress-seconds", type=float, default=6.0)
+    ap.add_argument("--mode-switch", action="store_true",
+                    help="P1: cycle all supported work modes")
+    ap.add_argument("--soak-rounds", type=int, default=0,
+                    help="P1: number of timed/early-stop capture rounds "
+                         "(default 12 with --full)")
     ap.add_argument("--out", default="", help="write baseline JSON here")
     ap.add_argument("--log", default="", help="daemon stdout/stderr log path")
     args = ap.parse_args()
@@ -361,6 +695,45 @@ def main() -> int:
                 report["errors"].append(f"save/load: {exc}")
                 log(f"save/load failed: {exc}")
 
+        # ---------------- Expanded P1 phases (measurement only) -----------
+        full = args.full
+        if full or args.decoders:
+            report["decoders"] = phase_decoders(client, device_id, channels,
+                                                args.sample_rate)
+            d = report["decoders"]
+            log(f"decoders: added={len(d.get('added', []))} removed={d.get('removed')} "
+                f"results={d.get('results_calls')} errors={len(d.get('errors', []))}")
+        if full or args.filters:
+            report["filters"] = phase_filters(client, device_id, channels,
+                                              args.sample_rate)
+            log(f"filters: errors={len(report['filters'].get('errors', []))}")
+        if full or args.export:
+            report["export"] = phase_export(client, channels)
+            log(f"export: {report['export'].get('durations_s')} "
+                f"errors={len(report['export'].get('errors', []))}")
+        if full or args.rename_save_stress:
+            report["rename_save_stress"] = phase_rename_save_stress(
+                client, args.url, channels, args.stress_seconds)
+            r = report["rename_save_stress"]
+            log(f"rename+save stress: renames={r.get('renames')} saves={r.get('saves')} "
+                f"errors={len(r.get('errors', []))}")
+        if full or args.mode_switch:
+            report["mode_switch"] = phase_mode_switch(client, device_id, channels)
+            m = report["mode_switch"]
+            log(f"mode switch: modes={m.get('modes')} visited={m.get('visited')} "
+                f"errors={len(m.get('errors', []))}")
+        soak_rounds = args.soak_rounds if args.soak_rounds else (12 if full else 0)
+        if soak_rounds > 0:
+            report["soak"] = phase_soak(client, device_id, channels,
+                                        args.sample_rate, soak_rounds)
+            s = report["soak"]
+            log(f"soak: rounds={s.get('rounds')} completed={s.get('completed')} "
+                f"stopped={s.get('stopped_early')} errors={len(s.get('errors', []))}")
+        # Snapshot metrics before the (possibly asserting) early-stop phase.
+        snap = fetch_metrics(client)
+        if snap:
+            report["runtime_metrics"] = snap
+
         # ---------------- Phase D: early stop (stop latency) --------------
         if args.stop_test:
             log("early-stop test")
@@ -400,13 +773,15 @@ def main() -> int:
         # ---------------- Metrics ------------------------------------------
         try:
             status = client.get_session_status(timeout=60.0, include="metrics")
-            report["runtime_metrics"] = status.get("runtimeMetrics", {})
-            if not report["runtime_metrics"]:
+            metrics = status.get("runtimeMetrics", {}) if isinstance(status, dict) else {}
+            if metrics:
+                report["runtime_metrics"] = metrics
+            elif not report.get("runtime_metrics"):
                 report["errors"].append(
                     "runtimeMetrics empty — daemon built without P0 metrics or "
                     "PXVIEW_METRICS not set")
         except Exception as exc:  # noqa: BLE001
-            report["errors"].append(f"get_session_status(metrics): {exc}")
+            report["errors"].append(f"get_session_status(metrics): {type(exc).__name__}: {exc}")
 
         report["rounds"] = rounds
 
