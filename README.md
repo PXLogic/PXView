@@ -17,11 +17,23 @@ Full documentation (user guide, MCP/Web API, decoder & driver development, relea
 
 ## Screenshots
 
-![PXView main window with logic channels and I²C protocol decoding](doc/screenshots/main-window.png)
+### Main window — logic capture and protocol decoding
 
-| Glitch filter & device options | AI WebUI (MCP) |
-|:---:|:---:|
-| ![Glitch filter settings in PXView](doc/screenshots/glitch-filter.png) | ![PXView AI WebUI](doc/screenshots/ai-webui.png) |
+![PXView main window with logic channels, I²C and CAN protocol decoding](doc/screenshots/main-window.png)
+
+Capture multiple logic channels and view decoded protocols such as I²C and CAN inline on the waveform, with zoom, cursors, triggers, measurements, and export tools.
+
+### Glitch filter and device options
+
+![Glitch filter dialog with pulse width histogram and device options panel](doc/screenshots/glitch-filter.png)
+
+Inspect and suppress glitches using a pulse-width histogram with threshold and cycle controls, while configuring device options, sample depth, and channel modes side by side.
+
+### AI WebUI (MCP)
+
+![PXView AI WebUI chat interface showing device status](doc/screenshots/ai-webui.png)
+
+Drive PXView from a browser through the built-in MCP server and Web UI: check device status, start captures, and run protocol decoders through a chat interface.
 
 ## Key Features
 
