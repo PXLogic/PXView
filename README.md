@@ -121,100 +121,14 @@ These devices are automatically discovered via USB bus scan and appear in the PX
 |--------|--------|-------------------|
 | `lascar-el-usb` | Lascar EL-USB data loggers | No |
 
-### Tier 3 — No GUI Support (Serial / SCPI / Bluetooth)
-
-These drivers require a `conn=` parameter (serial port, TCP/VXI address, or Bluetooth MAC) to scan for devices. PXView's GUI does not provide a connection specification dialog, so these devices **cannot be used from the PXView GUI**. They are compiled into libsigrok and may be accessible via the MCP API or sigrok-cli with explicit connection parameters.
-
-#### Multimeters (DMM)
-
-| Driver | Device | Connection |
-|--------|--------|------------|
-| `agilent-dmm` | Agilent DMM (SCPI) | TCP/VXI/USB-TMC |
-| `appa-55ii` | APPA 55II | Bluetooth BLE |
-| `fluke-45` | Fluke 45 | Serial RS232 |
-| `fluke-dmm` | Fluke 18x/190/28x series | Serial / USB |
-| `gmc-mh-1x-2x` | Gossen Metrawatt Metrahit 1x/2x | Serial / HID |
-| `norma-dmm` | Norma DMM | SCPI |
-| `serial-dmm` | Generic serial DMM (various sub-drivers) | Serial |
-| `scpi-dmm` | Generic SCPI DMM | TCP/VXI/USB-TMC |
-| `uni-t-dmm` | UNI-T DMM (UT61x, UT71x, etc.) | USB HID (requires VID:PID) |
-| `uni-t-ut181a` | UNI-T UT181A | Serial USB |
-| `mooshimeter-dmm` | Mooshimeter | Bluetooth BLE |
-| `mastech-ms6514` | MASTECH MS6514 | Serial USB |
-| `bkprecision-1856d` | BK Precision 1856D | Serial USB |
-
-#### Power Supplies (PSU)
-
-| Driver | Device | Connection |
-|--------|--------|------------|
-| `atten-pps3xxx` | Atten PPS3xxx | Serial USB |
-| `gwinstek-gpd` | GW Instek GPD | Serial USB |
-| `gwinstek-psp` | GW Instek PSP | Serial USB |
-| `korad-kaxxxxp` | Korad KAXXXXP | Serial USB |
-| `manson-hcs-3xxx` | Manson HCS-3xxx | Serial USB |
-| `motech-lps-30x` | Motech LPS-30x | Serial USB |
-| `rdtech-dps` | RDTech DPS | Serial USB (Modbus) |
-| `rdtech-um` | RDTech UM | Serial USB (Modbus) |
-| `scpi-pps` | Generic SCPI PSU | TCP/VXI/USB-TMC |
-| `rigol-dg` | Rigol DG (function generator) | SCPI |
-| `itech-it8500` | iTech IT8500 | Serial USB |
-| `juntek-jds6600` | Juntek JDS6600 | Serial USB |
-| `rohde-schwarz-sme-0x` | Rohde & Schwarz SME-0x | SCPI |
-
-#### LCR Meters / Scales
-
-| Driver | Device | Connection |
-|--------|--------|------------|
-| `serial-lcr` | Serial LCR meters | Serial |
-| `kern-scale` | Kern scale | Serial USB |
-
-#### Sound Level Meters
-
-| Driver | Device | Connection |
-|--------|--------|------------|
-| `colead-slm` | Colead SLM | Serial USB |
-| `cem-dt-885x` | CEM DT-885x | Serial USB |
-| `pce-322a` | PCE-322A | Serial USB |
-| `testo` | Testo 435/480/6681 | Serial USB |
-
-#### Other Instruments
-
-| Driver | Device | Connection |
-|--------|--------|------------|
-| `arachnid-labs-re-load-pro` | Arachnid Labs Re:load Pro | Serial USB |
-| `atorch` | Atorch (power monitor) | Serial USB |
-| `baylibre-acme` | BayLibre ACME (GPIO/I2C) | Platform I2C |
-| `beaglelogic` | BeagleLogic | Platform (BeagleBone) |
-| `center-3xx` | Center 3xx thermometer | Serial |
-| `conrad-digi-35-cpu` | Conrad Digi 35 CPU | Serial |
-| `dcttech-usbrelay` | DCTTech USB Relay | Serial USB |
-| `devantech-eth008` | Devantech ETH008 Relay | TCP |
-| `hp-3457a` | HP 3457A | GPIB/Serial |
-| `hp-3478a` | HP 3478A | GPIB/Serial |
-| `hp-59306a` | HP 59306A | GPIB/Serial |
-| `icstation-usbrelay` | ICStation USB Relay | Serial USB |
-| `ipdbg-la` | IPDBG Logic Analyzer | TCP |
-| `kecheng-kc-330b` | Kecheng KC-330B | Serial USB |
-| `maynuo-m97` | Maynuo M97 | Serial USB |
-| `mic-985xx` | MIC 985xx (temp/humidity) | Serial USB |
-| `microchip-pickit2` | Microchip PICkit2 | USB (serial mode) |
-| `rdtech-tc` | RDTech TC | Serial USB (Modbus) |
-| `siglent-sdl10x0` | Siglent SDL10x0 (DC load) | SCPI |
-| `teleinfo` | Teleinfo (EDF energy meter) | Serial |
-| `tondaj-sl-814` | Tondaj SL-814 (sound level) | Serial |
-| `uni-t-ut32x` | UNI-T UT32x (thermometer) | Serial USB |
-| `zketech-ebd-usb` | ZKETech EBD USB (DC load) | Serial USB |
-| `asix-omega-rtm-cli` | ASIX OMEGA (RTM CLI mode) | External process |
-
 ### Summary
 
 | Tier | GUI Support | Driver Count | Description |
 |------|-------------|--------------|-------------|
 | Tier 1 | Full | 2 (`pxlogic`, `demo`) | All features: operation mode, trigger, DSO options, firmware |
 | Tier 2 | Compatible (basic) | ~31 USB drivers | Auto-detected; basic capture only, no advanced features |
-| Tier 3 | None (no GUI) | ~56 serial/SCPI/BT drivers | Compiled in but not accessible from GUI; requires conn= parameter |
 
-**Total:** 89+ hardware drivers compiled into libsigrok, with 33 accessible via the PXView GUI (2 full + 31 basic) and 56+ requiring serial/SCPI/Bluetooth connection parameters not exposed by the GUI.
+**Total:** 89+ hardware drivers compiled into libsigrok, with 33 accessible via the PXView GUI (2 full + 31 basic).
 
 ## Installation
 
