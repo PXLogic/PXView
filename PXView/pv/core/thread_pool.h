@@ -9,8 +9,11 @@
 #include <memory>
 #include <mutex>
 #include <queue>
+#include <string>
 #include <thread>
 #include <vector>
+
+#include "pv/core/thread_naming.h"
 
 namespace pv {
 namespace core {
@@ -35,10 +38,11 @@ namespace core {
  */
 class ThreadPool {
 public:
-  explicit ThreadPool(size_t thread_count = 2)
-      : _stop_flag(false) {
+  explicit ThreadPool(size_t thread_count = 2,
+                      const std::string &name = "pxv-pool")
+      : _stop_flag(false), _name(name) {
     for (size_t i = 0; i < thread_count; ++i) {
-      _workers.emplace_back([this]() { worker_loop(); });
+      spawn_worker_locked();
     }
   }
 
@@ -105,7 +109,7 @@ public:
     if (_stop_flag.load())
       return;
     while (_workers.size() < min_threads) {
-      _workers.emplace_back([this]() { worker_loop(); });
+      spawn_worker_locked();
     }
   }
 
@@ -133,6 +137,16 @@ public:
   }
 
 private:
+  // Caller must hold _mutex. Names each new worker "<pool>-<n>" so debugger
+  // thread lists and sanitizer reports show which executor a thread belongs to.
+  void spawn_worker_locked() {
+    const unsigned n = _next_worker_id.fetch_add(1, std::memory_order_relaxed);
+    _workers.emplace_back([this, n]() {
+      set_current_thread_name(_name + "-" + std::to_string(n));
+      worker_loop();
+    });
+  }
+
   void worker_loop() {
     while (true) {
       std::function<void()> task;
@@ -164,6 +178,9 @@ private:
   std::condition_variable _idle_cv;
   std::atomic<bool> _stop_flag;
   std::atomic<int> _active_count{0};
+  // Declared after _stop_flag so the existing constructor init order is kept.
+  std::string _name;
+  std::atomic<unsigned> _next_worker_id{0};
 };
 
 } // namespace core

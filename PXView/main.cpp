@@ -39,6 +39,7 @@
 #include "PXView/config.h"
 #include "pv/core/appcontrol.h"
 #include "pv/core/headless_run.h"
+#include "pv/core/runtime_metrics.h"
 #include "pv/core/ui_hooks.h"
 #include "pv/mainwindow/widget_inspector.h"
 #include "pv/api/iapp_service.h"
@@ -258,6 +259,9 @@ int main(int argc, char *argv[])
 
 	//----------------------init log
 	pxv_log_init(); // Don't call before QApplication be inited
+
+	// P0 baseline: main-thread event-loop lag heartbeat (no-op unless PXVIEW_METRICS=1).
+	pv::core::start_ui_lag_probe();
 
 #ifdef PXV_PERF
 	// Perf instrumentation: compile gate PXV_PERF, runtime level via

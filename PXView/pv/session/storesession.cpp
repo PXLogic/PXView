@@ -25,6 +25,7 @@
 
 #include "pv/session/storesession.h"
 #include "pv/session/sigsession.h"
+#include "pv/core/thread_naming.h"
 
 #include <shared_mutex>
 
@@ -574,6 +575,7 @@ set_error(L_S(STR_PAGE_DLG, S_ID(IDS_MSG_STORESESS_SAVEPROC_ERROR2),
 
 void StoreSession::save_proc(data::Snapshot *snapshot)
 {
+    pv::core::set_current_thread_name("pxv-save");
 	assert(snapshot);
     if (!snapshot) {
         pxv_warn("StoreSession::save_proc called with nullptr snapshot.");
@@ -1044,6 +1046,7 @@ set_error(L_S(STR_PAGE_DLG, S_ID(IDS_MSG_STORESESS_EXPORTSTART_ERROR1),
 
 void StoreSession::export_proc(data::Snapshot *snapshot)
 {
+    pv::core::set_current_thread_name("pxv-export");
     // _is_busy is now set by export_start() in the caller thread before
     // spawning this thread, so there's no race window.
 

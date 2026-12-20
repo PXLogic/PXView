@@ -103,7 +103,7 @@ private:
   // (including _state/_event_bus) is destroyed. Any refactor that reorders
   // member destruction or bypasses stop() MUST preserve this
   // join-before-destroy ordering. (Also documented at the submit site.)
-  ThreadPool _decode_pool;
+  ThreadPool _decode_pool{2, "pxv-decode"};
 };
 
 } // namespace core

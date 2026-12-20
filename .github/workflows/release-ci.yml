@@ -71,6 +71,14 @@ on:
         description: '等待 build.yml / release-ci.yml 跑绿的最长时间（分钟，1-150）'
         required: false
         default: '120'
+      run_mode:
+        description: '运行模式：release = 手动发布 rc；sanitizers-only = 只跑 ASan/TSan/Clang-Tidy 与 P0 基线（不发布）'
+        required: false
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - sanitizers-only
 
 jobs:
   # ============================================================
@@ -462,7 +470,9 @@ jobs:
   asan-core-tests:
     name: ASan Core Tests
     # dev push 不跑（nightly 的门槛只有 Job 1）；手动触发时仍可跑。
-    if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/dev' }}
+    # push 到 main/tag 自动跑；dev push 不跑（dev 的门槛只有 Job 1）；
+    # 也可以用 workflow_dispatch + run_mode=sanitizers-only 手动触发 P0 基线。
+    if: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/dev') || (github.event_name == 'workflow_dispatch' && inputs.run_mode == 'sanitizers-only') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -695,6 +705,32 @@ jobs:
           kill $PXV_PID 2>/dev/null || true
           wait $PXV_PID 2>/dev/null || true
 
+      - name: P0 baseline metrics — 25 channels (ASan)
+        if: always()
+        run: |
+          # P0 baseline (thread-model refactor Phase 0): measurement only.
+          # Runs the 25-channel rename/reload/capture/poll/save-load scenario
+          # against the ASan-built pxviewd and records runtime metrics.
+          export ASAN_OPTIONS="detect_leaks=0:abort_on_error=0:print_stacktrace=1:halt_on_error=0"
+          export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0"
+          export LD_LIBRARY_PATH="$PWD/install.dir/usr/lib:${{ env.QT_PREFIX }}/${{ env.QT_VERSION }}/gcc_64/lib:$LD_LIBRARY_PATH"
+          export QT_QPA_PLATFORM=offscreen
+          python tools/p0_baseline.py \
+            --exe "$PWD/install.dir/usr/bin/pxviewd" \
+            --duration 3 --rounds 2 \
+            --out p0_baseline_asan.json --log p0_daemon_asan.log \
+            || echo "WARNING: P0 baseline (ASan) scenario reported errors"
+
+      - name: Upload P0 baseline artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: p0-baseline-asan
+          path: |
+            p0_baseline_asan.json
+            p0_daemon_asan.log
+          if-no-files-found: warn
+
       - name: Upload ASan test report
         if: always()
         uses: actions/upload-artifact@v7
@@ -720,7 +756,9 @@ jobs:
   tsan-races:
     name: TSan Race Detection
     # dev push 不跑（同 Job 2）；手动触发时仍可跑。
-    if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/dev' }}
+    # push 到 main/tag 自动跑；dev push 不跑（dev 的门槛只有 Job 1）；
+    # 也可以用 workflow_dispatch + run_mode=sanitizers-only 手动触发 P0 基线。
+    if: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/dev') || (github.event_name == 'workflow_dispatch' && inputs.run_mode == 'sanitizers-only') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -999,6 +1037,29 @@ jobs:
           kill $PXV_PID 2>/dev/null || true
           wait $PXV_PID 2>/dev/null || true
 
+      - name: P0 baseline metrics — 25 channels (TSan)
+        if: always()
+        run: |
+          # P0 baseline (thread-model refactor Phase 0): measurement only.
+          # TSan reports go to p0_daemon_tsan.log via the daemon's stdout/stderr.
+          export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1"
+          export LD_LIBRARY_PATH="${{ env.QT_PREFIX }}/${{ env.QT_VERSION }}/gcc_64/lib:$LD_LIBRARY_PATH"
+          python tools/p0_baseline.py \
+            --exe "$PWD/install.dir/usr/bin/pxviewd" \
+            --duration 3 --rounds 2 \
+            --out p0_baseline_tsan.json --log p0_daemon_tsan.log \
+            || echo "WARNING: P0 baseline (TSan) scenario reported errors"
+
+      - name: Upload P0 baseline artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: p0-baseline-tsan
+          path: |
+            p0_baseline_tsan.json
+            p0_daemon_tsan.log
+          if-no-files-found: warn
+
       - name: Upload TSan headless report
         if: always()
         uses: actions/upload-artifact@v7
@@ -1045,7 +1106,9 @@ jobs:
   clang-tidy-fast:
     name: Clang-Tidy (Fast)
     # dev push 不跑（同 Job 2）；手动触发时仍可跑。
-    if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/dev' }}
+    # push 到 main/tag 自动跑；dev push 不跑（dev 的门槛只有 Job 1）；
+    # 也可以用 workflow_dispatch + run_mode=sanitizers-only 手动触发 P0 基线。
+    if: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/dev') || (github.event_name == 'workflow_dispatch' && inputs.run_mode == 'sanitizers-only') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -1195,7 +1258,7 @@ jobs:
     # 自动模式只在 dev 上跑：main push 不产生 rc（正式版走 tag push）。
     needs: [release-build-and-tests]
     if: |
-      !cancelled() && (
+      !cancelled() && inputs.run_mode != 'sanitizers-only' && (
         (github.event_name == 'push' && github.ref == 'refs/heads/dev'
           && needs.release-build-and-tests.result == 'success')
         || github.event_name == 'workflow_dispatch'

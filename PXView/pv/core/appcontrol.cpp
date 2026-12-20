@@ -421,6 +421,7 @@ bool AppControl::Start()
     // via post_to (QCoreApplication::postEvent) which is safe from the main
     // thread — the event is processed on the IO thread's event loop.
     _io_thread = std::make_unique<QThread>();
+    _io_thread->setObjectName("pxv-io");
     _io_thread->start();
 
     _ws_transport = new pv::api::WsTransport(_rpc_dispatcher, _ws_port);

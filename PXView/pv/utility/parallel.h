@@ -33,6 +33,7 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#include "pv/core/thread_naming.h"
 
 namespace pv {
 namespace utility {
@@ -60,7 +61,10 @@ public:
         const size_t workers = (hw > 2) ? std::min<size_t>(hw - 1, 8) : 2;
         threads_.reserve(workers);
         for (size_t i = 0; i < workers; ++i)
-            threads_.emplace_back([this] { worker_main(); });
+            threads_.emplace_back([this, i] {
+                pv::core::set_current_thread_name("pxv-parallel-" + std::to_string(i));
+                worker_main();
+            });
     }
 
     ~ParallelChannels()

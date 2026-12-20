@@ -1,6 +1,7 @@
 #include "pv/core/datafeedparser.h"
 
 #include "pv/core/capturemanager.h"
+#include "pv/core/runtime_metrics.h"
 #include "pv/core/decodetaskmanager.h"
 #include "pv/core/documentregistry.h"
 #include "pv/core/eventbus.h"
@@ -425,7 +426,8 @@ void DataFeedParser::data_feed_in(const struct sr_dev_inst *sdi,
 
   // Static packet counter removed — was only used by the removed timing log.
 
-  ds_lock_guard lock(_state->data_mutex());
+  // P0 baseline: same lock, plus hold-time observation when PXVIEW_METRICS=1.
+  pv::core::TimedMutexLock lock(_state->data_mutex(), "feed");
 
   if (_capture_mgr->is_data_lock() && packet->type != SR_DF_END)
     return;

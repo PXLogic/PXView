@@ -3,6 +3,7 @@
 #include "pv/core/eventbus.h"
 #include "pv/core/documentregistry.h"
 #include "pv/core/sessionstatecontext.h"
+#include "pv/core/runtime_metrics.h"
 #include "pv/session/sigsession.h"  // SessionData full definition + ds_lock_guard typedef
 #include "pv/data/stack/decoderstack.h"
 #include "pv/data/document/sessiondocument.h"
@@ -142,6 +143,7 @@ void CaptureManager::capture_init() {
 }
 
 bool CaptureManager::start_capture(bool instant, data::SessionDocument *owner) {
+  pv::core::ScopedMetricTimer _pxv_metric(pv::core::ScopedMetricTimer::Metric::CaptureStart);
   _is_action.store(true);
   int ret = action_start_capture(instant, owner);
   _is_action.store(false);
@@ -633,6 +635,7 @@ bool CaptureManager::exec_capture(data::SessionDocument *pending_owner) {
 }
 
 bool CaptureManager::stop_capture() {
+  pv::core::ScopedMetricTimer _pxv_metric(pv::core::ScopedMetricTimer::Metric::CaptureStop);
   _is_action.store(true);
   int ret = action_stop_capture();
   _is_action.store(false);
@@ -830,6 +833,7 @@ void CaptureManager::check_update() {
   // and abort stream acquisition. Skipping a paint-time check is harmless —
   // the next timer tick will try again.
   std::unique_lock<std::mutex> lock(_state->data_mutex(), std::try_to_lock);
+  pv::core::RuntimeMetrics::instance().inc_check_update(lock.owns_lock());
   if (!lock.owns_lock())
     return;
 
@@ -1009,7 +1013,8 @@ void CaptureManager::trig_check_timeout() {
 }
 
 void CaptureManager::refresh(int holdtime) {
-  ds_lock_guard lock(_state->data_mutex());
+  // P0 baseline: same lock, plus hold-time observation when PXVIEW_METRICS=1.
+  pv::core::TimedMutexLock lock(_state->data_mutex(), "refresh");
 
   data_lock();
   _state->view_data()->get_logic()->init();

@@ -1470,9 +1470,19 @@ class McpClient:
             args["invertStates"] = invert_states
         return self._call_tool("configure_signal_invert", args, timeout=timeout)
 
-    def get_session_status(self, timeout: Optional[float] = None) -> Any:
-        """Get session status (consolidated repeat_status + disk_cache_info)."""
-        return self._call_tool("get_session_status", {}, timeout=timeout)
+    def get_session_status(
+        self, timeout: Optional[float] = None, include: Optional[str] = None
+    ) -> Any:
+        """Get session status (consolidated repeat_status + disk_cache_info).
+
+        Args:
+            include: Optional comma-separated extras, e.g. ``"config"`` or
+                ``"metrics"`` (P0 runtime metrics; needs PXVIEW_METRICS=1).
+        """
+        args: Dict[str, Any] = {}
+        if include:
+            args["include"] = include
+        return self._call_tool("get_session_status", args, timeout=timeout)
 
     def configure_error_state(
         self, action: str = "get", timeout: Optional[float] = None

@@ -269,7 +269,7 @@ bool McpTransport::start()
     if (!server->bind(listener.get()))
         return false;
 
-    _worker_pool = std::make_unique<pv::core::ThreadPool>(2);
+    _worker_pool = std::make_unique<pv::core::ThreadPool>(2, "pxv-mcp");
     _progress_timer = new QTimer(server.get());
     _progress_timer->setInterval(500);
     connect(_progress_timer, &QTimer::timeout, this, &McpTransport::send_capture_progress);

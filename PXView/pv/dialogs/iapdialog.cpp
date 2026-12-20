@@ -826,6 +826,7 @@ void IAPDialog::on_enter_iap()
     set_busy(true);
 
     _thread = new QThread(this);
+    _thread->setObjectName("pxv-iap");
     _worker = new IAPWorker(QString());
     _worker->set_enter_iap_only(true);
     _worker->moveToThread(_thread);
@@ -859,6 +860,7 @@ void IAPDialog::on_start()
     append_log(QString(L_S(STR_PAGE_DLG, S_ID(IDS_DLG_IAP_FILE_LABEL), "固件: %1")).arg(QFileInfo(path).fileName()));
 
     _thread = new QThread(this);
+    _thread->setObjectName("pxv-iap");
     _worker = new IAPWorker(path);
     _worker->moveToThread(_thread);
 

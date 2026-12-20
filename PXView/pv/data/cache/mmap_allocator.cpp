@@ -1,4 +1,5 @@
 #include "pv/data/cache/mmap_allocator.h"
+#include "pv/core/thread_naming.h"
 #include <QDebug>
 #include <algorithm>
 #include <thread>
@@ -332,6 +333,7 @@ void MmapAllocator::clear() {
         // M3 fix: store the thread instead of detaching so the destructor
         // can join it, preventing cache file leaks on process exit.
         _file_delete_thread = std::thread([path_to_delete]() {
+            pv::core::set_current_thread_name("pxv-mmap-del");
             namespace fs = std::filesystem;
             std::error_code ec;
             // 用带 error_code 的重载避免抛异常。
@@ -350,6 +352,7 @@ void MmapAllocator::clear() {
 }
 
 void MmapAllocator::prefault_worker() {
+    pv::core::set_current_thread_name("pxv-mmap-pre");
     pxv_info("MmapAllocator: prefault thread started, total_blocks=%llu, channels=%d, ahead=%llu blocks",
              (unsigned long long)_max_blocks_per_channel, _channel_num,
              (unsigned long long)PREFAULT_AHEAD_BLOCKS);

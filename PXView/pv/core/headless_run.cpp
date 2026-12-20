@@ -24,6 +24,7 @@
 #include <QTimer>
 #include "pv/config/appconfig.h"
 #include "pv/core/appcontrol.h"
+#include "pv/core/runtime_metrics.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -143,6 +144,9 @@ int run_headless(int argc, char *argv[], const HeadlessOptions &opt)
 
     //----------------------init log
     pxv_log_init();
+
+    // P0 baseline: main-thread event-loop lag heartbeat (no-op unless PXVIEW_METRICS=1).
+    pv::core::start_ui_lag_probe();
 
 #ifdef PXV_PERF
     // Same registry + sinks as the GUI, minus the widget layer. headless has no

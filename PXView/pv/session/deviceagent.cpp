@@ -21,6 +21,7 @@
  */
 
 #include "pv/session/deviceagent.h"
+#include "pv/core/thread_naming.h"
 #include <cassert>
 #include <algorithm>
 #include <chrono>
@@ -488,6 +489,8 @@ void DeviceAgent::ensure_session_thread()
 
 void DeviceAgent::session_thread_proc()
 {
+    // P0: OS-visible thread name for debugger/sanitizer thread lists.
+    pv::core::set_current_thread_name("pxv-capture");
     // Give this long-lived worker its own GLib thread-default context.  Every
     // sr_session_start() performed below therefore binds event sources to the
     // same context and sr_session_run() pumps that exact context.  The context

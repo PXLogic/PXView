@@ -31,6 +31,7 @@
 
 #include "pv/base/pxvdef.h"
 #include "pv/base/log.h"
+#include "pv/core/thread_naming.h"
 #include "pv/base/perf.h"   // PXV_PERF_COPY_* (registry macros)
 #include "pv/data/snapshot/logicsnapshot.h"
 #include "pv/data/snapshot/logicsnapshot_diskcache_writer.h"
@@ -371,6 +372,7 @@ void LogicSnapshotDiskCacheWriter::drain_queue_for_capture_end()
 
 void LogicSnapshotDiskCacheWriter::async_write_worker()
 {
+    pv::core::set_current_thread_name("pxv-diskcache");
     while (_async_running) {
         AsyncPayload payload;
         {

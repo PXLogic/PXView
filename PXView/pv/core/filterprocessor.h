@@ -206,7 +206,7 @@ private:
 
   // Gap 1: ThreadPool replaces unique_ptr<std::thread>.
   // ThreadPool manages thread lifetime — no manual join, no self-join risk.
-  ThreadPool _filter_pool;
+  ThreadPool _filter_pool{2, "pxv-filter"};
 
   std::atomic<bool> _glitch_filter_running;
   // Cooperative cancellation for an in-flight pass. Raised by wait_idle()

@@ -56,7 +56,7 @@ bool WsTransport::start()
 
     // Create worker pool for offloading business logic.
     if (!_worker_pool)
-        _worker_pool = std::make_unique<pv::core::ThreadPool>(2);
+        _worker_pool = std::make_unique<pv::core::ThreadPool>(2, "pxv-ws");
 
     _server = new QWebSocketServer(QStringLiteral("PXView API"),
                                    QWebSocketServer::NonSecureMode, this);

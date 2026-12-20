@@ -144,6 +144,7 @@ DecoderAudioPlayer::DecoderAudioPlayer()
     : _thread(new QThread())
     , _worker(new DecoderAudioPlayerWorker())
 {
+    _thread->setObjectName("pxv-audio");
     _worker->moveToThread(_thread);
     connect(_worker, &DecoderAudioPlayerWorker::playbackStarted,
             this, &DecoderAudioPlayer::playbackStarted);

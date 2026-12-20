@@ -528,7 +528,7 @@ struct PreparedDecoder {
 SessionService::SessionService(SigSession *session, DeviceAgent *device)
 : _session(session), _device(device),
 _capture_id(0),
-_api_worker_pool(std::make_unique<pv::core::ThreadPool>(1)) {
+_api_worker_pool(std::make_unique<pv::core::ThreadPool>(1, "pxv-api")) {
 // Register event handlers via EventBus::subscribe<T>().
 // Each lambda dispatches BOTH the legacy ServiceEvent (broadcast_event) and
 // the new typed EventNotification (dispatch_notification) in parallel.

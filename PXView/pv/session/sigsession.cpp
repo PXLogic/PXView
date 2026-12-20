@@ -30,6 +30,8 @@
 #include "pv/session/sigsession.h"
 
 #include "pv/core/filterprocessor.h"
+#include "pv/core/thread_naming.h"
+#include "pv/core/runtime_metrics.h"
 #include "pv/core/decodetaskmanager.h"
 #include "pv/core/datafeedparser.h"
 #include "pv/core/documentregistry.h"
@@ -1193,6 +1195,7 @@ bool SigSession::import_file(QString name, const QString &format_id,
 
   _import_future = std::async(std::launch::async,
       [this, input, chunk, file, import_file_name]() mutable {
+        pv::core::set_current_thread_name("pxv-import");
         // Step 5: Process any remaining data in the input buffer.
         // After header parsing, sample data from the last chunk stays in
         // input->buf. Feeding an empty GString triggers receive() which
@@ -1791,6 +1794,7 @@ void SigSession::reload() {
     return;
   }
 
+  pv::core::ScopedMetricTimer _pxv_reload_timer(pv::core::ScopedMetricTimer::Metric::Reload);
   std::vector<std::shared_ptr<data::SignalModel>> models;
   int mode = _state->device_agent().get_work_mode();
   int channel_count = g_slist_length(reinterpret_cast<GSList*>(_state->device_agent().get_channels()));
@@ -2493,7 +2497,8 @@ void SigSession::lissajous_disable() {
 
 void SigSession::math_rebuild(bool enable, int ch1_index, int ch2_index,
                               data::MathStack::MathType type) {
-  ds_lock_guard lock(_state->data_mutex());
+  // P0 baseline: same lock, plus hold-time observation when PXVIEW_METRICS=1.
+  pv::core::TimedMutexLock lock(_state->data_mutex(), "other");
 
   _state->set_math_stack(nullptr);
 

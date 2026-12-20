@@ -35,6 +35,7 @@
 #include "pv/mcp/mcp_instructions_gen.h"
 #include "pv/api/iapp_service.h"
 #include "pv/api/types.h"
+#include "pv/core/runtime_metrics.h"
 #include "PXView/config.h"
 
 #include <algorithm>
@@ -780,6 +781,11 @@ ToolResult handle_get_session_status(ISessionService* session,
         if (inc.find("config") != std::string::npos) {
             result["sampleConfig"] = sample_config_to_json(cfg);
         }
+        if (inc.find("metrics") != std::string::npos) {
+            // P0 baseline metrics (active only when PXVIEW_METRICS=1).
+            result["runtimeMetrics"] = json::parse(
+                pv::core::RuntimeMetrics::instance().snapshot_json());
+        }
     }
     return json_result(result);
 }
@@ -1387,9 +1393,13 @@ static void register_configuration_tools(McpServer& server,
     server.tool("get_session_status",
         "Get session status including collect mode, repeat interval, "
         "and disk cache information. Use 'include' to optionally add "
-        "sample config ('config') to the response.")
+        "sample config ('config') or P0 baseline runtime metrics ('metrics') "
+        "to the response.")
         .param<std::string>("include",
-            "Optional extras: 'config' to include sample configuration")
+            "Optional extras: 'config' to include sample configuration, "
+            "'metrics' to include runtime metrics (data_mutex hold times, "
+            "reload latency, capture start/stop latency, UI lag, "
+            "check_update lock-skip counts); metrics need PXVIEW_METRICS=1")
         .read_only()
         .on_call([app_svc](const Params& p) -> ToolResult {
             auto* session = require_session(app_svc);

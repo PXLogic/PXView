@@ -89,6 +89,8 @@ void SchedulerThread::start() {
     return;
   _host = new SchedulerTimerHost(this);
   _host->moveToThread(&_thread);
+  // P0: OS-visible / Qt-visible thread name for debugger and sanitizer runs.
+  _thread.setObjectName("pxv-scheduler");
   _thread.start();
   _running = true;
 }
