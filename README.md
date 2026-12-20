@@ -144,7 +144,7 @@ Pre-built packages are available for download from the [releases page](https://g
 PXView references the sigrok project's official upstream repositories via git submodules, ensuring complete open-source repository paths and git history are included in source distribution. Clone with `--recursive`:
 
 ```bash
-git clone --recursive <PXView-repo-url> PXView
+git clone --recursive https://github.com/PXLogic/PXView.git PXView
 cd PXView
 ```
 
