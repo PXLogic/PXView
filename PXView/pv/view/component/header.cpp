@@ -1327,7 +1327,8 @@ void Header::on_action_set_name_triggered() {
       v = QString::number(context_Trace->get_index());
 
     // Update Core layer (SignalModel + sr_channel) via SigSession.
-    auto model = _view.session().get_signal_by_index(context_Trace->get_index());
+    auto model = _view.session().get_signal_by_index(
+        context_Trace->get_index(), context_Trace->get_type());
     if (model)
       _view.session().set_trace_name(model, v);
 

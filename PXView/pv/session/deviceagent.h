@@ -234,7 +234,7 @@ public:
     // --- Channel operations ---
     bool enable_probe(const sr_channel *probe, bool enable) override;
     bool enable_probe(int probe_index, bool enable);
-    bool set_channel_name(int ch_index, const char *name);
+    bool set_channel_name(int ch_index, const char *name, int channel_type = -1);
     bool channel_is_enable(int index);
     GSList* get_channels() override;
     int get_channel_count();

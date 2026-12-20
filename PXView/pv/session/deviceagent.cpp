@@ -686,7 +686,7 @@ bool DeviceAgent::enable_probe(int probe_index, bool enable)
     return false;
 }
 
-bool DeviceAgent::set_channel_name(int ch_index, const char *name)
+bool DeviceAgent::set_channel_name(int ch_index, const char *name, int channel_type)
 {
     if (!_dev_handle || !name) {
         pxv_warn("%s", "DeviceAgent::set_channel_name: _dev_handle or name is nullptr");
@@ -694,9 +694,13 @@ bool DeviceAgent::set_channel_name(int ch_index, const char *name)
     }
 
     // Upstream API: sr_dev_channel_name_set(channel, name).
+    // Channel indices restart at 0 per channel type on mixed-signal devices,
+    // so callers that know the type pass it to avoid renaming a same-index
+    // channel of another type.
     for (const GSList *l = get_channels(); l; l = l->next) {
         sr_channel *probe = reinterpret_cast<sr_channel*>(l->data);
-        if (probe && probe->index == ch_index) {
+        if (probe && probe->index == ch_index &&
+            (channel_type < 0 || probe->type == channel_type)) {
             // 修复：原实现是空壳（直接 return true，写入被注释），导致
             // MCP configure_channel 改名从未落盘到 sr_channel->name。
             // sdi 拥有通道结构，name 由 g_strdup 分配（与

@@ -900,7 +900,9 @@ void DeviceOptions::analog_probes(QGridLayout &layout) {
     // channel must show its custom name here even though sr_channel->name still
     // holds the device-provided default.
     std::shared_ptr<SignalModel> m =
-        _session ? _session->get_signal_by_index(static_cast<int>(probe->index)) : nullptr;
+        _session ? _session->get_signal_by_index(static_cast<int>(probe->index),
+                                                 static_cast<int>(probe->type))
+                 : nullptr;
     QString tabName = (m && !m->name().empty())
                           ? QString::fromStdString(m->name())
                           : (probe->name ? QString::fromUtf8(probe->name)

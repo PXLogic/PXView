@@ -249,7 +249,7 @@ void SessionEventDispatcher::on_end_collect_work(const pv::interface::EndCollect
   if (ctx && ctx->document() && ctx->document()->has_pending_config()) {
     ctx->document()->apply_pending_config();
     for (const auto &ch : ctx->document()->get_signal_config().channels) {
-      auto m = _window->session()->get_signal_by_index(ch.index);
+      auto m = _window->session()->get_signal_by_index(ch.index, ch.type);
       if (m)
         m->set_trig_type(ch.trig_type);
     }

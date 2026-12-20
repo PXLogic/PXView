@@ -1444,7 +1444,9 @@ std::vector<ChannelInfo> SessionService::get_channels() const {
             // name: SignalModel is the source of truth for the user-editable
             // label; sr_channel->name holds only the device-provided default.
             const auto m = _session
-                              ? _session->get_signal_by_index(static_cast<int>(ch->index))
+                              ? _session->get_signal_by_index(
+                                    static_cast<int>(ch->index),
+                                    static_cast<int>(ch->type))
                               : nullptr;
             info.name = (m && !m->name().empty()) ? m->name()
                                                   : (ch->name ? ch->name : "");

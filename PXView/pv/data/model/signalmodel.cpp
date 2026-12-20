@@ -58,6 +58,37 @@ SignalModel::~SignalModel()
 
 void SignalModel::set_index(int index) { _index = index; }
 
+struct sr_channel *SignalModel::live_sr_channel_() {
+    if (_sr_channel == nullptr)
+        return nullptr;
+    if (_device_port != nullptr) {
+        if (!_device_port->have_instance()) {
+            pxv_warn("SignalModel: device gone, detaching stale sr_channel for "
+                     "ch[%d] '%s'", _index, _name.c_str());
+            _sr_channel = nullptr;
+            return nullptr;
+        }
+        GSList *channels = _device_port->get_channels();
+        if (channels != nullptr) {
+            bool found = false;
+            for (GSList *l = channels; l; l = l->next) {
+                if (l->data == _sr_channel) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                pxv_warn("SignalModel: stale sr_channel for ch[%d] '%s' "
+                         "(driver rebuilt channels), detaching",
+                         _index, _name.c_str());
+                _sr_channel = nullptr;
+                return nullptr;
+            }
+        }
+    }
+    return _sr_channel;
+}
+
 void SignalModel::set_name(const std::string &name) {
     // Clamp before the comparison so an over-long rename still updates the
     // stored name (and the sr_channel mirror) instead of being silently
@@ -66,21 +97,29 @@ void SignalModel::set_name(const std::string &name) {
     if (clamped.size() > kMaxNameLength)
         clamped.resize(kMaxNameLength);
 
-    if (_name != clamped) {
+    bool changed = (_name != clamped);
+    if (changed) {
         _name = clamped;
-        // Write back to the underlying sr_channel struct so libsigrok and
-        // any UI that reads from sr_channel directly stay in sync. The
-        // sr_channel owns its name string via g_strdup; free the old one
-        // and replace with a g_strdup of the new value.
-        if (_sr_channel) {
-            if (_sr_channel->name) {
-                g_free(_sr_channel->name);
-                _sr_channel->name = nullptr;
-            }
-            _sr_channel->name = g_strdup(clamped.c_str());
-        }
-        emit appearance_changed();
     }
+
+    // Write back to the underlying sr_channel struct so libsigrok and
+    // any UI that reads from sr_channel directly stay in sync. Also mirror
+    // when _name matches but the probe was reset to a default (e.g. driver
+    // rebuilt channels): the model holds the user name and must win. Only
+    // touch the buffer when the value actually differs.
+    if (struct sr_channel *ch = live_sr_channel_()) {
+        const bool probe_differs = (ch->name == nullptr) || (clamped != ch->name);
+        if (probe_differs) {
+            if (ch->name) {
+                g_free(ch->name);
+                ch->name = nullptr;
+            }
+            ch->name = g_strdup(clamped.c_str());
+            changed = true;
+        }
+    }
+    if (changed)
+        emit appearance_changed();
 }
 
 void SignalModel::set_type(int type) {
@@ -98,8 +137,8 @@ void SignalModel::set_type(int type) {
     //   - device.c:217 — channel comparison
     // Without the write-back the driver keeps classifying the channel with its
     // old type, so e.g. a channel switched to ANALOG still delivers logic data.
-    if (_sr_channel) {
-        _sr_channel->type = type;
+    if (struct sr_channel *ch = live_sr_channel_()) {
+        ch->type = type;
     }
 }
 
@@ -107,8 +146,8 @@ void SignalModel::set_enabled(bool enabled, bool notify) {
     if (_enabled != enabled) {
         _enabled = enabled;
         // Mirror to sr_channel.enabled so libsigrok reflects the new state.
-        if (_sr_channel) {
-            _sr_channel->enabled = enabled ? TRUE : FALSE;
+        if (struct sr_channel *ch = live_sr_channel_()) {
+            ch->enabled = enabled ? TRUE : FALSE;
         }
         if (notify)
             emit visibility_changed();
@@ -137,11 +176,13 @@ void SignalModel::set_coupling(int coupling) {
         // to the driver here, set_acCoupling() only updates the model field;
         // the next load_settings() reads the STALE driver value and resets
         // the UI back to the old coupling (e.g. GND→DC after start_capture).
-        if (_sr_channel && _device_port) {
+        if (_device_port) {
             IDeviceConfigPort *device = _device_port;
-            if (device && device->have_instance()) {
-                device->set_config_int32(SR_CONF_PROBE_COUPLING, coupling,
-                                         _sr_channel, nullptr);
+            if (struct sr_channel *ch = live_sr_channel_()) {
+                if (device && device->have_instance()) {
+                    device->set_config_int32(SR_CONF_PROBE_COUPLING, coupling,
+                                             ch, nullptr);
+                }
             }
         }
         emit appearance_changed();
@@ -152,11 +193,13 @@ void SignalModel::set_vfactor(double vfactor) {
     if (_vfactor != vfactor) {
         _vfactor = vfactor;
         // SR_CONF_PROBE_FACTOR is uint64 (matches DsoSignal::commit_settings).
-        if (_sr_channel && _device_port) {
+        if (_device_port) {
             IDeviceConfigPort *device = _device_port;
-            if (device && device->have_instance()) {
-                device->set_config_uint64(SR_CONF_PROBE_FACTOR,
-                                          static_cast<uint64_t>(vfactor), _sr_channel, nullptr);
+            if (struct sr_channel *ch = live_sr_channel_()) {
+                if (device && device->have_instance()) {
+                    device->set_config_uint64(SR_CONF_PROBE_FACTOR,
+                                              static_cast<uint64_t>(vfactor), ch, nullptr);
+                }
             }
         }
         emit appearance_changed();
@@ -166,11 +209,13 @@ void SignalModel::set_vfactor(double vfactor) {
 void SignalModel::set_map_default(bool map_default) {
     if (_map_default != map_default) {
         _map_default = map_default;
-        if (_sr_channel && _device_port) {
+        if (_device_port) {
             IDeviceConfigPort *device = _device_port;
-            if (device && device->have_instance()) {
-                device->set_config_bool(SR_CONF_PROBE_MAP_DEFAULT, map_default,
-                                        _sr_channel, nullptr);
+            if (struct sr_channel *ch = live_sr_channel_()) {
+                if (device && device->have_instance()) {
+                    device->set_config_bool(SR_CONF_PROBE_MAP_DEFAULT, map_default,
+                                            ch, nullptr);
+                }
             }
         }
         emit appearance_changed();
@@ -185,22 +230,23 @@ void SignalModel::set_map_default(bool map_default) {
 void SignalModel::set_probe_enabled(bool enabled, struct sr_channel *probe) {
     if (_enabled != enabled) {
         _enabled = enabled;
-        struct sr_channel *ch = probe ? probe : _sr_channel;
+        struct sr_channel *own = live_sr_channel_();
+        struct sr_channel *ch = probe ? probe : own;
         if (ch && _device_port) {
             IDeviceConfigPort *device = _device_port;
             if (device && device->have_instance()) {
                 device->set_config_bool(SR_CONF_PROBE_EN, enabled, ch, nullptr);
             }
         }
-        if (_sr_channel) {
-            _sr_channel->enabled = enabled ? TRUE : FALSE;
+        if (own) {
+            own->enabled = enabled ? TRUE : FALSE;
         }
         emit visibility_changed();
     }
 }
 
 void SignalModel::set_probe_offset(uint16_t offset, struct sr_channel *probe) {
-    struct sr_channel *ch = probe ? probe : _sr_channel;
+    struct sr_channel *ch = probe ? probe : live_sr_channel_();
     if (ch && _device_port) {
         IDeviceConfigPort *device = _device_port;
         if (device && device->have_instance()) {
@@ -215,7 +261,7 @@ void SignalModel::set_probe_offset(uint16_t offset, struct sr_channel *probe) {
 }
 
 void SignalModel::set_probe_factor(uint64_t factor, struct sr_channel *probe) {
-    struct sr_channel *ch = probe ? probe : _sr_channel;
+    struct sr_channel *ch = probe ? probe : live_sr_channel_();
     if (ch && _device_port) {
         IDeviceConfigPort *device = _device_port;
         if (device && device->have_instance()) {
@@ -252,7 +298,7 @@ void SignalModel::set_trigger_value(double value, struct sr_channel *probe) {
      * (e.g. demo_send_dso_packet edge crossing) uses the correct threshold.
      * Without this, the driver keeps the default trigger value and the
      * waveform does not respond to cursor movement. */
-    struct sr_channel *ch = probe ? probe : _sr_channel;
+    struct sr_channel *ch = probe ? probe : live_sr_channel_();
     if (ch && _device_port) {
         IDeviceConfigPort *device = _device_port;
         if (device && device->have_instance()) {
@@ -284,11 +330,13 @@ void SignalModel::set_zero_offset(double offset) {
     if (_zero_offset == offset) return;
     _zero_offset = offset;
     // SR_CONF_PROBE_OFFSET is uint16 (matches DsoSignal::commit_settings).
-    if (_sr_channel && _device_port) {
+    if (_device_port) {
         IDeviceConfigPort *device = _device_port;
-        if (device && device->have_instance()) {
-            device->set_config_uint16(SR_CONF_PROBE_OFFSET, static_cast<int>(offset),
-                                      _sr_channel, nullptr);
+        if (struct sr_channel *ch = live_sr_channel_()) {
+            if (device && device->have_instance()) {
+                device->set_config_uint16(SR_CONF_PROBE_OFFSET, static_cast<int>(offset),
+                                          ch, nullptr);
+            }
         }
     }
 }
@@ -298,11 +346,13 @@ void SignalModel::set_hw_offset(double offset) {
     _hw_offset = offset;
     // SR_CONF_PROBE_HW_OFFSET is uint16 (matches DsoSignal::get_hw_offset
     // which calls get_config_uint16).
-    if (_sr_channel && _device_port) {
+    if (_device_port) {
         IDeviceConfigPort *device = _device_port;
-        if (device && device->have_instance()) {
-            device->set_config_uint16(SR_CONF_PROBE_HW_OFFSET, static_cast<int>(offset),
-                                      _sr_channel, nullptr);
+        if (struct sr_channel *ch = live_sr_channel_()) {
+            if (device && device->have_instance()) {
+                device->set_config_uint16(SR_CONF_PROBE_HW_OFFSET, static_cast<int>(offset),
+                                          ch, nullptr);
+            }
         }
     }
 }
@@ -314,24 +364,25 @@ void SignalModel::set_snapshot(std::shared_ptr<Snapshot> snapshot) { _snapshot =
 
 void SignalModel::commit_to_device()
 {
-    // Headless-mode no-op: without a sr_channel there is nothing to sync to.
-    if (_sr_channel == nullptr) return;
+    // Headless-mode no-op: without a live sr_channel there is nothing to sync.
+    struct sr_channel *th = live_sr_channel_();
+    if (th == nullptr) return;
 
     // ---- Direct sr_channel struct fields (upstream-compatible only) ----
     // name: free old g_strdup'd string and replace.
-    if (_sr_channel->name) {
-        g_free(_sr_channel->name);
-        _sr_channel->name = nullptr;
+    if (th->name) {
+        g_free(th->name);
+        th->name = nullptr;
     }
-    _sr_channel->name = g_strdup(_name.c_str());
+    th->name = g_strdup(_name.c_str());
 
-    _sr_channel->enabled = _enabled ? TRUE : FALSE;
+    th->enabled = _enabled ? TRUE : FALSE;
 
     // type must be mirrored too: libsigrok dispatches on ch->type when routing
     // the data feed (session_driver.c) and matching triggers (soft-trigger.c),
     // so a model-side type change that never reaches the struct leaves the
     // driver classifying the channel with its old type.
-    _sr_channel->type = _type;
+    th->type = _type;
 
     // Fork libsigrok's sr_channel had extra fields (offset, zero_offset,
     // hw_offset, vdiv_mv, vfactor, coupling, trig_value) that upstream
@@ -347,15 +398,15 @@ void SignalModel::commit_to_device()
     IDeviceConfigPort *device = _device_port;
     if (device == nullptr || !device->have_instance()) return;
 
-    device->set_config_bool(SR_CONF_PROBE_EN, _enabled, _sr_channel, nullptr);
+    device->set_config_bool(SR_CONF_PROBE_EN, _enabled, th, nullptr);
     device->set_config_uint64(SR_CONF_PROBE_FACTOR, static_cast<uint64_t>(_vfactor),
-                              _sr_channel, nullptr);
+                              th, nullptr);
     device->set_config_uint16(SR_CONF_PROBE_OFFSET, static_cast<int>(_zero_offset),
-                              _sr_channel, nullptr);
+                              th, nullptr);
     device->set_config_uint16(SR_CONF_PROBE_HW_OFFSET, static_cast<int>(_hw_offset),
-                              _sr_channel, nullptr);
+                              th, nullptr);
     device->set_config_bool(SR_CONF_PROBE_MAP_DEFAULT, _map_default,
-                            _sr_channel, nullptr);
+                            th, nullptr);
 }
 
 } // namespace data

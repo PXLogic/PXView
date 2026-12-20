@@ -1884,9 +1884,12 @@ void SigSession::reload() {
 
     if (should_create) {
       // Try to preserve settings from the existing model with the same index
+      // and type — channel indices restart at 0 per type on mixed-signal
+      // devices, so matching on index alone would inherit another type's name.
       std::shared_ptr<data::SignalModel> old_model = nullptr;
       for (auto &m : _state->signal_models()) {
-        if (m->index() == static_cast<int>(probe->index)) {
+        if (m->index() == static_cast<int>(probe->index) &&
+            m->type() == ch_type) {
           old_model = m;
           break;
         }
@@ -1940,6 +1943,13 @@ void SigSession::reload() {
       }
 
       if (old_model) {
+        // Preserve the user-assigned name across rebuilds. reload() is
+        // triggered by device option changes and channel-mode switches; the
+        // driver may have recreated sr_channel objects with default names, so
+        // falling back to probe->name alone would silently revert renames.
+        // Config-loading paths restore names from the document afterwards.
+        if (!old_model->name().empty())
+          model->set_name(old_model->name());
         model->set_trig_type(old_model->trig_type());
         model->set_color(old_model->color());
       }
@@ -3403,10 +3413,17 @@ void SigSession::clear_signals() {
   // during session teardown, and no decode/save threads are running.)
 }
 
-std::shared_ptr<data::SignalModel> SigSession::get_signal_by_index(int index) {
+std::shared_ptr<data::SignalModel> SigSession::get_signal_by_index(int index,
+                                                                   int type) {
+  // Channel indices are only unique per channel type (LOGIC / DSO / ANALOG
+  // each start at 0 on mixed-signal devices). Callers that know the type must
+  // pass it so a lookup can never alias a channel of a different type.
   for (auto &m : _state->signal_models()) {
-    if (m->index() == index)
-      return m;
+    if (m->index() != index)
+      continue;
+    if (type > 0 && m->type() != type)
+      continue;
+    return m;
   }
   return nullptr;
 }
@@ -3437,7 +3454,8 @@ void SigSession::set_trace_name(std::shared_ptr<data::SignalModel> model,
   // handled separately via set_decoder_row_label().
   if (model->type() == SR_CHANNEL_LOGIC ||
       model->type() == SR_CHANNEL_ANALOG) {
-    _state->device_agent().set_channel_name(model->index(), name.toUtf8());
+    _state->device_agent().set_channel_name(model->index(), name.toUtf8(),
+                                            model->type());
   }
 }
 

@@ -191,7 +191,8 @@ std::shared_ptr<data::SignalModel>
 DeviceOptionsDock::model_for_probe(const sr_channel *probe) {
   if (probe == nullptr || _session == nullptr)
     return nullptr;
-  return _session->get_signal_by_index(static_cast<int>(probe->index));
+  return _session->get_signal_by_index(static_cast<int>(probe->index),
+                                       static_cast<int>(probe->type));
 }
 
 bool DeviceOptionsDock::channel_enabled(const sr_channel *probe) {

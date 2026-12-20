@@ -212,6 +212,7 @@ private slots:
     void SetEnabledWritesSrChannel();
     void SetNameWritesSrChannelAndFreesOld();
     void SetNameClampsOverlongName();
+    void StaleSrChannelIsDetachedNotWritten();
     void SetTypeWritesSrChannel();
     void CommitToDeviceSyncsType();
     void SettersWithoutSrChannelAreNoOps();
@@ -620,6 +621,41 @@ void TestSignalModel::SetNameClampsOverlongName() {
     ch.name = nullptr;
 }
 
+void TestSignalModel::StaleSrChannelIsDetachedNotWritten() {
+    MockDeviceConfigPort mock;
+    sr_channel live{};
+    live.index = 0;
+    live.type = SR_CHANNEL_LOGIC;
+    mock.set_channels({live});
+
+    // Simulates a model surviving a driver channel rebuild: the pointer it
+    // holds was freed by the driver and is no longer in get_channels().
+    sr_channel stale{};
+    stale.index = 0;
+    stale.type = SR_CHANNEL_LOGIC;
+    stale.enabled = FALSE;
+
+    SignalModel m;
+    m.set_device_config_port(&mock);
+    m.set_sr_channel(&stale);
+
+    m.set_name("SCL");
+    m.set_enabled(true);
+    m.set_type(SR_CHANNEL_ANALOG);
+    m.commit_to_device();
+
+    QCOMPARE(QString::fromStdString(m.name()), QString("SCL"));
+    QVERIFY(m.enabled());
+    QCOMPARE(m.type(), (int)SR_CHANNEL_ANALOG);
+    // Stale struct must be left untouched (freeing/writing it would be UAF).
+    QVERIFY(stale.name == nullptr);
+    QCOMPARE(stale.enabled, (gboolean)FALSE);
+    QCOMPARE(stale.type, (int)SR_CHANNEL_LOGIC);
+    QCOMPARE((int)mock.set_config_bool_calls.size(), 0);
+    QCOMPARE((int)mock.set_config_uint64_calls.size(), 0);
+    QCOMPARE((int)mock.set_config_uint16_calls.size(), 0);
+}
+
 void TestSignalModel::SetTypeWritesSrChannel() {
     SignalModel m;
     sr_channel ch{};
@@ -716,10 +752,11 @@ void TestSignalModel::NoDeviceInstanceSkipsWrites() {
     QCOMPARE((int)mock.set_config_uint64_calls.size(), 0);
     QCOMPARE((int)mock.set_config_int32_calls.size(), 0);
 
-    // commit_to_device still syncs the sr_channel struct fields directly.
-    QCOMPARE(ch.enabled, (gboolean)TRUE);
-    g_free(ch.name);
-    ch.name = nullptr;
+    // The device is gone, so the sr_channel may already have been freed by the
+    // driver. commit_to_device must detach it and skip every write, including
+    // the direct struct mirror, instead of risking a use-after-free.
+    QCOMPARE(ch.enabled, (gboolean)FALSE);
+    QVERIFY(ch.name == nullptr);
 }
 
 // ===========================================================================

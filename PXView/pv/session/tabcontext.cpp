@@ -393,7 +393,7 @@ void TabContext::apply_device_intent()
             // （转发语义下 reload 的 old_model 查找读到的就是本渲染文档旧列表，
             // 但设备已失效重建，仍以文档配置为准覆盖。）
             for (const auto &ch : rd->get_channels()) {
-                auto m = _session->get_signal_by_index(ch.index);
+                auto m = _session->get_signal_by_index(ch.index, ch.type);
                 if (m)
                     m->set_trig_type(ch.trig_type);
             }

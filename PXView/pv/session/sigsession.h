@@ -447,7 +447,7 @@ template <typename EventType> void broadcast_async(const EventType &ev) { _event
   void request_decode_notify(std::weak_ptr<DecoderStack> self) override;
   bool have_new_realtime_refresh(bool keep) { return _capture_manager->have_new_realtime_refresh(keep); }
   std::shared_ptr<data::DecoderStack> get_decoder_trace(int index, data::SessionDocument *doc = nullptr);
-  std::shared_ptr<data::SignalModel> get_signal_by_index(int index);
+  std::shared_ptr<data::SignalModel> get_signal_by_index(int index, int type = -1);
   bool have_view_data() override { return get_signal_snapshot()->have_data(); }
   bool is_copy_in_progress() const;
   data::SessionDocument *get_capture_owner_document() const;

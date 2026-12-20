@@ -185,6 +185,15 @@ public:
     void set_device_config_port(IDeviceConfigPort *port) { _device_port = port; }
     void set_sr_channel(struct sr_channel *ch) { _sr_channel = ch; }
 
+    /// Returns _sr_channel only if it is still owned by the device.
+    /// The driver frees/recreates sr_channel objects on channel-mode / work-mode
+    /// switches; a model that survives that transition would otherwise write
+    /// through a dangling pointer (g_free(probe->name) -> heap corruption).
+    /// When a device port is present the pointer is validated against its
+    /// channel list and dropped if stale; without a port (headless/tests) the
+    /// raw pointer is trusted as before.
+    struct sr_channel *live_sr_channel_();
+
     /// Core-layer only. View layer MUST NOT call this — use property
     /// accessors (set_vdiv / set_coupling / ...) instead so the model can
     /// keep sr_channel and libsigrok in sync.
