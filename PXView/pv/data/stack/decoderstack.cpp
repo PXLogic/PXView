@@ -119,16 +119,24 @@ DecoderStack::DecoderStack(pv::data::ISessionHost *host,
 }
 
 DecoderStack::~DecoderStack() {
-  for (auto &kv : _rows) {
-    if (kv.second)
-      kv.second->clear();
+  // P0-F8: stop any in-flight decode work and take the exclusive rows lock
+  // before tearing down rows / the annotation heap. Emplace callbacks hold
+  // shared_ptr<RowData> copies so a detached row survives the clear; this
+  // lock prevents the destructor from racing with publish_snapshot() /
+  // build_row() while the maps are still being walked.
+  stop_decode_work();
+  {
+    std::unique_lock<std::shared_mutex> lk(_rows_mutex);
+    for (auto &kv : _rows) {
+      if (kv.second)
+        kv.second->clear();
+    }
+    _rows.clear();
+    _rows_gshow.clear();
+    _rows_lshow.clear();
+    _class_rows.clear();
   }
-  _rows.clear();
   _stack.clear();
-
-  _rows_gshow.clear();
-  _rows_lshow.clear();
-  _class_rows.clear();
   _annotation_heap.reset();
 }
 
@@ -675,7 +683,7 @@ _no_memory = false;
   _ann_dropped_row.store(0);
 
   {
-    std::shared_lock<std::shared_mutex> lk(_rows_mutex);
+    std::unique_lock<std::shared_mutex> lk(_rows_mutex);
     for (auto i = _rows.begin(); i != _rows.end(); i++) {
       (*i).second->clear();
     }

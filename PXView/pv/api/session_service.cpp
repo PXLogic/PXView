@@ -1514,8 +1514,16 @@ Result<void> SessionService::set_channel_name(int16_t index,
             if (m)
                 m->set_name(name);
         }
-        // dock 数字通道网格的标签名也依赖重建刷新
-        notify_device_options_updated();
+        // P0-F7: a rename only touches the display label. Do NOT go through
+        // notify_device_options_updated()/apply_device_options()/reload(),
+        // which rebuilt every SignalModel per rename (25 renames = 25 full
+        // rebuilds) and widened the rename-vs-save races (P0-F2/F3). The
+        // model already emitted appearance_changed(); broadcast the external
+        // DeviceOptionsUpdated notification directly so the GUI dock / API
+        // listeners still refresh their labels.
+        if (_session) {
+            _session->broadcast_async<pv::interface::DeviceOptionsUpdated>({true});
+        }
         broadcast_event(ServiceEvent::ChannelConfigChanged,
                         {{"field", "name"},
                          {"channel_index", std::to_string(index)},
@@ -2581,6 +2589,10 @@ std::vector<DecoderDescriptor> SessionService::get_available_decoders() const {
 }
 
 Result<json> SessionService::get_decoder_options(const std::string& decoder_id) {
+    // P0-F4: runs on MCP worker threads (get_analyzer_options). It reads
+    // SignalModel::name()/enabled() and srd_decoder_list; marshal to the main
+    // thread so it cannot race with rename / channel enable / reload.
+    auto fn = [this, decoder_id]() -> Result<json> {
     // Find the decoder by ID
     const GSList *decoders = srd_decoder_list();
     const srd_decoder *target_dec = nullptr;
@@ -2763,6 +2775,8 @@ Result<json> SessionService::get_decoder_options(const std::string& decoder_id) 
     result["availableSignals"] = available_signals;
 
     return Result<json>::Success(result);
+    };
+    return run_result_on_main_thread<json>(fn);
 }
 
 std::vector<DecoderInstance> SessionService::get_active_decoders() const {
@@ -3956,18 +3970,25 @@ SignalInvertConfig SessionService::get_signal_invert_config() const {
 // ===========================================================================
 
 DiskCacheInfo SessionService::get_disk_cache_info() const {
-    DiskCacheInfo info;
-    if (!_session)
+    // P0-F1: disk_cache_stats() reads the snapshot's MmapAllocator shared_ptr
+    // that the capture/disk-cache writer thread may be swapping concurrently.
+    // Marshal to the main thread (same policy as get_channels /
+    // get_signal_list) so the read is serialized with capture/reload.
+    auto fn = [this]() -> DiskCacheInfo {
+        DiskCacheInfo info;
+        if (!_session)
+            return info;
+
+        info.enabled = true; // Disk cache is always available
+        // 阶段13：一次性快照（原 3 次独立查询，取值时刻不一致）。
+        const DiskCacheStats dcs = _session->disk_cache_stats();
+        info.write_speed_mbps = dcs.write_speed_mbps;
+        info.write_queue_depth = static_cast<int32_t>(dcs.write_queue_depth);
+        info.is_disk_full = dcs.disk_full;
+
         return info;
-
-    info.enabled = true; // Disk cache is always available
-    // 阶段13：一次性快照（原 3 次独立查询，取值时刻不一致）。
-    const DiskCacheStats dcs = _session->disk_cache_stats();
-    info.write_speed_mbps = dcs.write_speed_mbps;
-    info.write_queue_depth = static_cast<int32_t>(dcs.write_queue_depth);
-    info.is_disk_full = dcs.disk_full;
-
-    return info;
+    };
+    return run_value_on_main_thread<DiskCacheInfo>(fn);
 }
 
 // ===========================================================================

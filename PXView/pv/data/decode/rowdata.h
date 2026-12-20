@@ -61,8 +61,14 @@ struct AnnotationSegment {
   // so decode-thread annotation storage doesn't contend with the GUI thread's
   // process-heap allocations (the ~1s heap-lock convoy). heap_ref keeps the
   // dedicated heap alive as long as any snapshot segment referencing it exists.
-  std::deque<Annotation, HeapAllocator<Annotation>> anns;
+  //
+  // DESTRUCTION ORDER (P0-F8): heap_ref MUST be declared BEFORE anns so it is
+  // destroyed AFTER the deque. If anns is declared first, heap_ref is destroyed
+  // first; when it is the last reference, destroy_annotation_heap() runs
+  // mi_heap_destroy() and the deque destructor then calls mi_free() on nodes of
+  // an already-destroyed heap -> "mi_free: invalid pointer / cpage==page".
   std::shared_ptr<void> heap_ref;
+  std::deque<Annotation, HeapAllocator<Annotation>> anns;
   // Fast bounds for cross-segment binary search (valid when !anns.empty()).
   uint64_t first_start = 0;  // first annotation's start_sample
   uint64_t last_end = 0;     // last annotation's end_sample (for get_max_sample)
@@ -75,7 +81,7 @@ struct AnnotationSegment {
   uint64_t max_end = 0;
 
   explicit AnnotationSegment(void *h = nullptr, std::shared_ptr<void> ref = {})
-      : anns(HeapAllocator<Annotation>(h)), heap_ref(std::move(ref)) {}
+      : heap_ref(std::move(ref)), anns(HeapAllocator<Annotation>(h)) {}
 };
 
 // Immutable snapshot of a row's annotation data, published by the decode

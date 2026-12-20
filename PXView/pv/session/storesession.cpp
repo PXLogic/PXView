@@ -884,14 +884,15 @@ bool StoreSession::meta_gen(data::Snapshot *snapshot, std::string &str)
         // name (a renamed channel must be serialized under its custom name),
         // falling back to sr_channel->name.
         {
-            const char *ch_name = (matched_model && !matched_model->name().empty())
-                                      ? matched_model->name().c_str()
-                                      : (probe->name ? probe->name : "");
-            if (ch_name && ch_name[0] != '\0') {
-                // probe->name comes straight from the driver and bypasses
-                // SignalModel's clamp, so sanitize here rather than trusting
-                // either source.
-                const std::string safe_name = sanitize_meta_value(ch_name);
+            // P0-F3: take an owning copy under the model's name mutex.
+            // Never hold a c_str() pointer into SignalModel::_name here: this
+            // runs on the async save/export thread while the main thread may
+            // rename the channel. Do not fall back to probe->name either
+            // (DeviceAgent::set_channel_name frees it on the main thread).
+            const std::string owned_name =
+                matched_model ? matched_model->name_copy() : std::string();
+            if (!owned_name.empty()) {
+                const std::string safe_name = sanitize_meta_value(owned_name.c_str());
                 if (is_logic) {
                     str += std::format("probe{} = {}\n", probe->index, safe_name);
                 } else {
@@ -1117,12 +1118,14 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
     struct ChannelStateRestorer {
         GSList *channels;
         std::vector<bool> original_states;
+        std::vector<int> original_indices;
         ChannelStateRestorer(GSList *channels, const std::vector<int32_t> &export_channels,
                              int channel_type) : channels(channels) {
             if (channels) {
                 for (GSList *l = channels; l; l = l->next) {
                     struct sr_channel *ch = (struct sr_channel *)l->data;
                     original_states.push_back(ch->enabled);
+                    original_indices.push_back(ch->index);
                     // Two independent filters:
                     //  * only the exported channel type may stay enabled -- the
                     //    output module counts channels per type in init(), so a
@@ -1136,6 +1139,20 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
                         ch->enabled = FALSE;
                     }
                 }
+                // P0-F9: libsigrok output modules (csv/vcd/ascii/bits/hex) read
+                // the packet densely: bit position = ch->index, and expect the
+                // enabled logic channels to be numbered 0..N-1 (vcd also sizes
+                // last_logic = ceil(enabled_logic/8) bytes = the dense unitsize).
+                // The exported data is dense (packed in selection order), so
+                // renumber the surviving channels for the duration of this
+                // export and restore the original indices afterwards.
+                int next_index = 0;
+                for (GSList *l = channels; l; l = l->next) {
+                    struct sr_channel *ch = (struct sr_channel *)l->data;
+                    if (!ch->enabled || ch->type != channel_type)
+                        continue;
+                    ch->index = next_index++;
+                }
             }
         }
         ~ChannelStateRestorer() {
@@ -1144,7 +1161,9 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
                 for (GSList *l = channels; l; l = l->next) {
                     struct sr_channel *ch = (struct sr_channel *)l->data;
                     if (i < original_states.size()) {
-                        ch->enabled = original_states[i++];
+                        ch->enabled = original_states[i];
+                        ch->index = original_indices[i];
+                        ++i;
                     }
                 }
             }
@@ -1465,6 +1484,12 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
                 }
             }
 
+            // P0-F9: the exported packet is dense (selected channels at bits
+            // 0..N-1). ChannelStateRestorer above renumbers the enabled sdi
+            // channels to 0..N-1 for the duration of this export, so the
+            // libsigrok output modules' sample[ch->index/8] reads stay inside
+            // this dense unitsize (= ceil(N/8)) and vcd's last_logic buffer
+            // (allocated as ceil(logic_count/8)) matches unit_size too.
             const uint16_t unitsize = static_cast<uint16_t>(ceil(static_cast<double>(buf_vec.size()) / 8.0));
             unsigned int usize = 8192;
             unsigned int size = usize;
@@ -1485,10 +1510,13 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
 
                 for (uint64_t j = 0; j < size; j++) {
                     for (unsigned int k = 0; k < buf_vec.size(); k++) {
+                        const size_t byte_pos = static_cast<size_t>(j) * unitsize +
+                                                static_cast<size_t>(k / 8);
+                        const uint8_t bit_mask = static_cast<uint8_t>(1u << (k % 8));
                         if (buf_vec[k] == nullptr && buf_sample[k])
-                            xbuf[j*unitsize+k/8] = static_cast<uint8_t>(xbuf[j*unitsize+k/8] + (1u << (k % 8)));
+                            xbuf[byte_pos] |= bit_mask;
                         else if (buf_vec[k] && (buf_vec[k][(exp_start+i+j)/8] & (1 << (exp_start+i+j)%8)))
-                            xbuf[j*unitsize+k/8] = static_cast<uint8_t>(xbuf[j*unitsize+k/8] + (1u << (k % 8)));
+                            xbuf[byte_pos] |= bit_mask;
                     }
                 }
 

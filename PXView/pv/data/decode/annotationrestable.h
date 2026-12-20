@@ -106,12 +106,19 @@ public:
     void reset();
 
     // 表内条目数（去重后的文本数）。仅用于诊断与测试，解码线程侧访问。
-    size_t count() const { return m_indexs.size(); }
+    size_t count() const;
+
+    // 清空去重表（内部加锁版本）
 
     static int hexToDecimal(char *hex);
     static void decimalToBinString(unsigned long long num, int bitSize,
                                    char *buffer, int buffer_size);
 
 private:
+    // P0-F8: intern() is called from decoder instance threads (one per
+    // decoder instance in a stack) and must be serialized; an unlocked
+    // std::map here corrupted the heap (mimalloc invalid free) under
+    // concurrent decoding.
+    mutable std::mutex m_mutex;
     std::map<std::string, std::weak_ptr<const AnnotationText>> m_indexs;
 };

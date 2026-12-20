@@ -25,6 +25,7 @@
 
 #include <string>
 #include <memory>
+#include <mutex>
 
 #include <libsigrok/libsigrok.h>
 #include <QObject>
@@ -67,6 +68,10 @@ public:
     void set_index(int index);
 
     [[nodiscard]] inline const std::string &name() const { return _name; }
+    // P0-F3: worker threads (async save/export meta_gen) must never hold a
+    // reference/pointer into _name while the main thread renames the channel.
+    // name_copy() takes the per-model name mutex and returns an owning copy.
+    [[nodiscard]] std::string name_copy() const;
     void set_name(const std::string &name);
 
     /// Returns the libsigrok SR_CHANNEL_* value (LOGIC=10000/DSO=10001/
@@ -218,6 +223,9 @@ signals:
 
 private:
     int                 _index;
+    // Guards _name against concurrent reads from worker threads (name_copy)
+    // while the main thread renames the channel.
+    mutable std::mutex  _name_mutex;
     std::string         _name;
     int                 _type;  // SR_CHANNEL_LOGIC / SR_CHANNEL_DSO / SR_CHANNEL_ANALOG
     bool                _enabled;

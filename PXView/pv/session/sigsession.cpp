@@ -1952,8 +1952,9 @@ void SigSession::reload() {
         // driver may have recreated sr_channel objects with default names, so
         // falling back to probe->name alone would silently revert renames.
         // Config-loading paths restore names from the document afterwards.
-        if (!old_model->name().empty())
-          model->set_name(old_model->name());
+        const std::string old_name = old_model->name_copy();
+        if (!old_name.empty())
+          model->set_name(old_name);
         model->set_trig_type(old_model->trig_type());
         model->set_color(old_model->color());
       }
@@ -1965,8 +1966,11 @@ void SigSession::reload() {
   if (!models.empty()) {
     pxv_info("SigSession::reload() end. clear signals, models.size()=%d", static_cast<int>(models.size()));
     clear_signals();
-    std::vector<std::shared_ptr<data::SignalModel>>().swap(_state->signal_models());
-    _state->signal_models() = models;
+    {
+      std::unique_lock<std::shared_mutex> lk(_state->signal_models_mutex());
+      std::vector<std::shared_ptr<data::SignalModel>>().swap(_state->signal_models());
+      _state->signal_models() = models;
+    }
     make_channels_view_index();
 
     // CRITICAL: After recreating SignalModels, immediately set snapshot
@@ -3413,9 +3417,10 @@ bool SigSession::switch_work_mode(int mode) {
 void SigSession::clear_signals() {
   _state->set_math_stack(nullptr);
 
+  // P0-F2a: writers (init_signals/reload/teardown) must hold the exclusive
+  // lock; decode/save threads read snapshots under a shared lock.
+  std::unique_lock<std::shared_mutex> lk(_state->signal_models_mutex());
   _state->signal_models().clear();
-  // (signal_models_mutex not needed here — all callers are on the UI thread
-  // during session teardown, and no decode/save threads are running.)
 }
 
 std::shared_ptr<data::SignalModel> SigSession::get_signal_by_index(int index,

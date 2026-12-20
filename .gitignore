@@ -14,6 +14,8 @@
 # 项目配置
 !/.clang-tidy
 !/.clang-tidy-ci
+# ThreadSanitizer suppression list (P0-F6)
+!/tsan.supp
 !/CMake
 !/CMakeLists.txt
 # 构建脚本 (入库)

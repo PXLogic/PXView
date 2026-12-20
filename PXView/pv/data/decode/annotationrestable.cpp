@@ -393,6 +393,7 @@ const std::vector<QString> &AnnotationText::lines(int fmt) const {
 std::shared_ptr<const AnnotationText>
 AnnotationResTable::intern(const char *const *lines, const char *hex,
                            bool is_numeric) {
+	std::lock_guard<std::mutex> lock(m_mutex);
 	std::string key;
 	for (auto line = lines; line && *line; ++line) {
 		if (**line != '\n')
@@ -425,7 +426,13 @@ void AnnotationResTable::reset() {
 	// 只清表、不释放文本：已发布快照里的注解仍持有 shared_ptr，它们的生命期
 	// 由引用计数决定。旧实现在这里 delete 条目，而渲染线程仍按 index 取用，
 	// 解码重启（DecoderStatus::clear()）时会读到已释放的内存。
+	std::lock_guard<std::mutex> lock(m_mutex);
 	m_indexs.clear();
+}
+
+size_t AnnotationResTable::count() const {
+	std::lock_guard<std::mutex> lock(m_mutex);
+	return m_indexs.size();
 }
 
 int AnnotationResTable::hexToDecimal(char * hex)

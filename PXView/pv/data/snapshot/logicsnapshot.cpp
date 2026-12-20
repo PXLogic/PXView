@@ -1801,6 +1801,22 @@ void LogicSnapshot::capture_ended() {
 
 void LogicSnapshot::calc_mipmap(unsigned int order, uint8_t index0,
                                 uint8_t index1, uint64_t samples, bool isEnd) {
+  // P0-F8: mipmap metadata (first/tog/last) is read lock-free by the decode
+  // thread through get_sample() under the EditReadGuard shared lock. The
+  // capture/disk-cache writer must publish those mutations through an edit
+  // transaction (exclusive _edit_visibility + epoch bump), otherwise a reader
+  // can observe a torn revision. Edit paths already own the guard, so only
+  // the capture writer takes it here.
+  if (edit_write_owned()) {
+    calc_mipmap_unlocked(order, index0, index1, samples, isEnd);
+    return;
+  }
+  EditWriteGuard edit_vis(this);
+  calc_mipmap_unlocked(order, index0, index1, samples, isEnd);
+}
+
+void LogicSnapshot::calc_mipmap_unlocked(unsigned int order, uint8_t index0,
+                                uint8_t index1, uint64_t samples, bool isEnd) {
   void *lbp = _ch_data[order][index0].lbp[index1];
 
   if (lbp == nullptr)

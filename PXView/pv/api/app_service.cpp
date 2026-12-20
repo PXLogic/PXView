@@ -13,6 +13,8 @@
  */
 
 #include "pv/api/app_service.h"
+#include <chrono>
+#include <thread>
 #include "pv/api/session_service.h"
 #include "pv/core/appcontrol.h"
 #include "pv/session/sigsession.h"
@@ -186,6 +188,20 @@ Result<DeviceInfo> AppService::get_active_device() const
     return Result<DeviceInfo>::Success(info);
 }
 
+// P0-F5: switching devices while a capture or file replay is still running
+// used to hit assert(!is_working()) in SigSession::set_device(). Stop the
+// active work first and wait (bounded) for the session to become idle.
+static bool stop_active_work_for_device_switch(SigSession *session) {
+    if (!session)
+        return true;
+    if (!session->is_working())
+        return true;
+    session->stop_capture();
+    for (int i = 0; i < 50 && session->is_working(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return !session->is_working();
+}
+
 Result<void> AppService::connect_device(const std::string& device_id)
 {
     // device_id is the string representation of the ds_device_handle
@@ -207,6 +223,9 @@ Result<void> AppService::connect_device(const std::string& device_id)
                                   "Invalid device id: not a number");
     }
 
+    if (!stop_active_work_for_device_switch(session))
+        return Result<void>::Fail(ErrorCode::DeviceError,
+                                  "Device is busy: capture/replay still stopping");
     if (!session->set_device(handle))
         return Result<void>::Fail(ErrorCode::DeviceError,
                                   "Failed to connect device");
@@ -290,6 +309,9 @@ Result<int> AppService::create_session(
                 return Result<int>::Fail(ErrorCode::InvalidRequest,
                                          "Invalid device id: not a number");
             }
+            if (!stop_active_work_for_device_switch(session))
+                return Result<int>::Fail(ErrorCode::DeviceError,
+                                         "Device is busy: capture/replay still stopping");
             if (!session->set_device(handle))
                 return Result<int>::Fail(ErrorCode::DeviceError,
                                          "Failed to connect device");

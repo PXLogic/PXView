@@ -603,6 +603,7 @@ private:
     int get_ch_order(int sig_index) const;
 
     void calc_mipmap(unsigned int order, uint8_t index0, uint8_t index1, uint64_t samples, bool isEnd);
+    void calc_mipmap_unlocked(unsigned int order, uint8_t index0, uint8_t index1, uint64_t samples, bool isEnd);
 
     void append_payload_impl(const sr_datafeed_logic &logic);
 

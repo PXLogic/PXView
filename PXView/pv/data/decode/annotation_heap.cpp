@@ -38,7 +38,14 @@ void *create_annotation_heap() {
   // Dedicated, thread-safe heap that never recycles to the OS until destroyed.
   // Each DecoderStack owns one, so the 16 decode threads no longer share the
   // process heap for annotation data.
+#if defined(__SANITIZE_THREAD__)
+  // TSan verification builds: use the instrumented libc allocator so TSan can
+  // order allocations/frees across threads (mimalloc's internal metadata and
+  // page reuse are invisible to TSan and produce address-reuse false reports).
+  return nullptr;
+#else
   return mi_heap_new();
+#endif
 }
 
 void destroy_annotation_heap(void *heap) {

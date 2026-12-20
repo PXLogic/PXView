@@ -1,0 +1,23 @@
+# ThreadSanitizer suppressions for PXView (P0-F6).
+#
+# Qt6 (the official aqtinstall build) is not instrumented with TSan. The
+# cross-thread hand-off of QEvent / QMetaCallEvent objects through Qt's
+# internal event queue (postEvent -> QCoreApplicationPrivate::sendPostedEvents
+# -> QObject::event) uses synchronization inside libQt6Core that TSan cannot
+# observe, producing "data race ... QEvent::type()" reports on the following
+# patterns:
+#   * QtAsyncDispatcher::post_to() (main thread allocates the functor event,
+#     pxv-io / scheduler thread consumes and deletes it)
+#   * SchedulerThread queued lambda invocations (QMetaObject::invokeMethod)
+#   * WsTransport/McpTransport::customEvent (QEvent::type() read on pxv-io)
+#
+# Scope is intentionally restricted to Qt event-queue internals. Nothing here
+# matches frames from PXView/ or libsigrokdecode/ — those reports must still
+# surface. When a TSan-built Qt becomes available, remove this file and
+# rerun the P0 scenarios.
+race:QEvent::type
+race:QObject::event
+race:QCoreApplicationPrivate::sendPostedEvents
+race:QCoreApplicationPrivate::sendThroughApplicationEventFilters
+race:QArrayData::reallocateUnaligned
+race:QMetaCallEvent

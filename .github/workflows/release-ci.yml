@@ -898,7 +898,7 @@ jobs:
           export PXVIEW_EXE_PATH="$PWD/install.dir/usr/bin/pxviewd"
           export PXVIEW_STARTUP_TIMEOUT=180
           export PXVIEW_MCP_URL="http://127.0.0.1:10110/mcp"
-          export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1"
+          export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:suppressions=$GITHUB_WORKSPACE/tsan.supp"
           export LD_LIBRARY_PATH="${{ env.QT_PREFIX }}/${{ env.QT_VERSION }}/gcc_64/lib:$LD_LIBRARY_PATH"
 
           echo "=============================================="
@@ -952,7 +952,7 @@ jobs:
           export PXVIEW_EXE_PATH="$PWD/install.dir/usr/bin/PXView"
           export PXVIEW_STARTUP_TIMEOUT=180
           export PXVIEW_MCP_URL="http://127.0.0.1:10110/mcp"
-          export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1"
+          export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:suppressions=$GITHUB_WORKSPACE/tsan.supp"
           export LD_LIBRARY_PATH="${{ env.QT_PREFIX }}/${{ env.QT_VERSION }}/gcc_64/lib:$LD_LIBRARY_PATH"
           export QT_QPA_PLATFORM=offscreen
 
@@ -1046,7 +1046,7 @@ jobs:
           # P0 baseline (thread-model refactor Phase 0): measurement only.
           # TSan reports go to p0_daemon_tsan.log via the daemon's stdout/stderr.
           # --no-stop-test: see ASan step (Debug assert at sigsession.cpp:674).
-          export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1"
+          export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:suppressions=$GITHUB_WORKSPACE/tsan.supp"
           export LD_LIBRARY_PATH="${{ env.QT_PREFIX }}/${{ env.QT_VERSION }}/gcc_64/lib:$LD_LIBRARY_PATH"
           python tools/p0_baseline.py \
             --exe "$PWD/install.dir/usr/bin/pxviewd" \

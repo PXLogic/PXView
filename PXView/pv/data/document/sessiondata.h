@@ -25,6 +25,7 @@
  */
 
 #include <atomic>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -76,7 +77,11 @@ public:
   /// caused analog/DSO flat-line waveforms.
   void clear();
 
-  uint64_t _cur_snap_samplerate, _cur_samplelimits, _trig_pos;
+  // P0-F2b: written by main thread (reload/set_cur_snap_samplerate) and read
+  // by the async save/export path (meta_gen); atomic so the read cannot tear
+  // or race with reload().
+  std::atomic<uint64_t> _cur_snap_samplerate{0};
+  uint64_t _cur_samplelimits, _trig_pos;
   // NOTE: the former `_logic_backup` full-snapshot deep copy is gone. Filter
   // and invert undo now lives inside LogicSnapshot as a reversible edit log
   // (LogicSnapshot::revert_all_edits), which costs O(bytes rewritten) instead

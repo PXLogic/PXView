@@ -89,6 +89,11 @@ struct sr_channel *SignalModel::live_sr_channel_() {
     return _sr_channel;
 }
 
+std::string SignalModel::name_copy() const {
+    std::lock_guard<std::mutex> lk(_name_mutex);
+    return _name;
+}
+
 void SignalModel::set_name(const std::string &name) {
     // Clamp before the comparison so an over-long rename still updates the
     // stored name (and the sr_channel mirror) instead of being silently
@@ -97,9 +102,13 @@ void SignalModel::set_name(const std::string &name) {
     if (clamped.size() > kMaxNameLength)
         clamped.resize(kMaxNameLength);
 
-    bool changed = (_name != clamped);
-    if (changed) {
-        _name = clamped;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lk(_name_mutex);
+        changed = (_name != clamped);
+        if (changed) {
+            _name = clamped;
+        }
     }
 
     // Write back to the underlying sr_channel struct so libsigrok and
