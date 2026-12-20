@@ -39,7 +39,7 @@ Drive PXView from a browser through the built-in MCP server and Web UI: check de
 
 - **Multi-mode signal acquisition** — Logic analyzer, oscilloscope (DSO), and mixed-signal oscilloscope (MSO) modes with simultaneous digital and analog channel display
 - **220+ protocol decoders** — I²C, SPI, UART, CAN, PWM, USB, JTAG, I²S, Modbus, IR (NEC/RC5/RC6/SIRC), 1-Wire, SD card, and many more, with both Python and high-performance C implementations
-- **89+ hardware drivers** — Native support for PXLogic devices plus broad compatibility with Saleae Logic, ChronoVu LA, ASIX Sigma, FTDI-based analyzers, Hantek DSO, Rigol DS, and many other instruments via libsigrok
+- **83 hardware drivers** — Native support for PXLogic devices plus broad compatibility with Saleae Logic, ChronoVu LA, ASIX Sigma, FTDI-based analyzers, Hantek DSO, Rigol DS, and many other instruments via libsigrok
 - **MCP (Model Context Protocol) server** — Built-in HTTP API server (port 10110) enabling AI tools like Claude Code, Codex, and OpenCode to control devices, capture signals, and decode protocols through natural language
 - **Headless mode** — Run `PXView --headless` for automated testing and CI/CD pipelines without a GUI, with full API access via MCP and WebSocket (port 10430)
 - **USB hotplug** — Cross-platform hotplug support with automatic device detection and reconnection
@@ -60,7 +60,7 @@ PXView provides native support for PXLogic USB logic analyzers:
 
 ## Device Support
 
-PXView uses libsigrok as its hardware abstraction layer. All 89+ libsigrok hardware drivers are compiled in, and PXView scans every driver at startup via `sr_driver_list()` + `sr_driver_scan()`. However, the level of GUI support varies by device category.
+PXView uses libsigrok as its hardware abstraction layer. 83 libsigrok drivers are compiled in (82 hardware drivers plus the built-in `demo` device), and PXView scans every driver at startup via `sr_driver_list()` + `sr_driver_scan()`. However, the level of GUI support varies by device category.
 
 ### Tier 1 — Full GUI Support (Native)
 
@@ -112,8 +112,6 @@ These devices are automatically discovered via USB bus scan and appear in the PX
 | `hameg-hmo` | Hameg HMO series | No |
 | `gwinstek-gds-800` | GW Instek GDS-800 | No |
 | `yokogawa-dlm` | Yokogawa DLM series | No |
-| `hung-chang-dso-2100` | Hung-Chang DSO-2100 | No |
-| `link-mso19` | Link MSO-19 | No |
 
 #### Other USB Devices
 
@@ -126,9 +124,9 @@ These devices are automatically discovered via USB bus scan and appear in the PX
 | Tier | GUI Support | Driver Count | Description |
 |------|-------------|--------------|-------------|
 | Tier 1 | Full | 2 (`pxlogic`, `demo`) | All features: operation mode, trigger, DSO options, firmware |
-| Tier 2 | Compatible (basic) | ~31 USB drivers | Auto-detected; basic capture only, no advanced features |
+| Tier 2 | Compatible (basic) | 29 USB drivers | Auto-detected; basic capture only, no advanced features |
 
-**Total:** 89+ hardware drivers compiled into libsigrok, with 33 accessible via the PXView GUI (2 full + 31 basic).
+**Total:** 83 drivers compiled into libsigrok: 31 accessible via the PXView GUI (2 full + 29 basic), plus 52 compiled but not exposed by the GUI.
 
 ## Installation
 
@@ -158,7 +156,7 @@ Included submodules (located at the repository root, alongside `libsigrok/`):
 
 | Submodule | Upstream Repository | Purpose |
 |-----------|-------------------|---------|
-| `libsigrok/` | `https://github.com/sigrokproject/libsigrok` (pxview-fork branch) | Upstream libsigrok 0.6.0 (89+ drivers) + PXLogic/sipeed-slogic drivers + sr_compat layer + CMake build |
+| `libsigrok/` | `https://github.com/sigrokproject/libsigrok` (pxview-fork branch) | Upstream libsigrok 0.6.0 + PXLogic/sipeed-slogic drivers + sr_compat layer + CMake build (83 driver modules) |
 | `libsigrokdecode/` | `https://github.com/sigrokproject/libsigrokdecode` (pxview-fork branch) | Upstream libsigrokdecode + C decoder subsystem (215+ C decoders + API framework, API v4) |
 | `sigrok-firmware/` | `git://sigrok.org/sigrok-firmware` | Redistributable firmware for ASIX Sigma + Sysclk LWLA (vendor-licensed) |
 | `sigrok-firmware-fx2lafw/` | `git://sigrok.org/sigrok-firmware-fx2lafw` | Open-source Cypress FX2 firmware source (GPLv2+, requires sdcc to compile) |
