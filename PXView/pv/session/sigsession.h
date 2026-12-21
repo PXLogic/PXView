@@ -58,6 +58,7 @@ namespace data { class AnalogSnapshot; class DsoSnapshot; class LogicSnapshot; }
 #include "pv/base/eventobject.h"
 #include "pv/interface/icallbacks.h"
 #include "pv/interface/events.h"
+#include "pv/core/devicerescangate.h"
 #include "pv/core/eventbus.h"
 #include "pv/core/capturemanager.h"
 #include "pv/core/captureengine.h"
@@ -667,6 +668,8 @@ std::vector<core::Subscription> _event_subscriptions;
 
   // --- SigSession-retained ownership ---
   std::unique_ptr<core::EventBus> _event_bus;
+  // Declared after _event_bus: it holds a subscription on it.
+  std::unique_ptr<core::DeviceRescanGate> _device_rescan_gate;
   DeviceEventObject _device_event;
   IDecoderPannel *_decoder_pannel;
   std::unique_ptr<core::FilterProcessor> _filter_processor;
@@ -721,10 +724,6 @@ std::vector<core::Subscription> _event_subscriptions;
   // underlying libusb_device has been freed (no dereference is performed).
   static void hotplug_cb_(int event, void *user_data, void *device_handle);
   void on_hotplug_event_(int event, void *device_handle);
-  // Set (main thread only) when a rescan was requested during a capture; run
-  // once the capture has ended.
-  bool _device_rescan_pending = false;
-  void run_deferred_device_rescan_();
   // Refreshes the device list and broadcasts UsbDeviceArrived if a supported
   // device appeared.
   void rescan_and_notify_arrival_();

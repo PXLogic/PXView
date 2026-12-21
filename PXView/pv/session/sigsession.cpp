@@ -167,11 +167,12 @@ SigSession::SigSession() {
   _event_subscriptions.push_back(
       _event_bus->subscribe<interface::CollectStart>(
           [this](const interface::CollectStart &) { on_collect_start(); }));
-  // Every way a capture can end (auto stop, manual stop, stop between repeat
-  // frames, forced release) releases the capture owner.
-  _event_subscriptions.push_back(
-      _event_bus->subscribe<interface::CaptureOwnerChanged>(
-          [this](const interface::CaptureOwnerChanged &) { run_deferred_device_rescan_(); }));
+  _device_rescan_gate = std::make_unique<core::DeviceRescanGate>(
+      _event_bus.get(), [this]() { return _state->is_working(); },
+      [this]() {
+        pxv_info("Hotplug: running deferred device rescan");
+        rescan_and_notify_arrival_();
+      });
   // NOTE: no subscription for GlitchFilterCompleted / SignalInvertCompleted /
   // *Cleared. The decode replay those events used to trigger is a state
   // transition, and per the Command/Notice split (AGENTS.md) it must be an
@@ -3981,28 +3982,10 @@ void SigSession::on_hotplug_event_(int event, void *device_handle) {
 }
 
 bool SigSession::defer_device_rescan_if_capturing() {
-  // refresh_device_list() runs every driver's scan(). Several of them (pxlogic,
-  // testo, ...) libusb_open() each device on the bus and read its string
-  // descriptors, including the one we are streaming from. On macOS with a
-  // PX-Logic 32 that control traffic fails with LIBUSB_ERROR_IO and kills the
-  // in-flight bulk transfers (LIBUSB_ERROR_PIPE), so the capture stalls. Any USB
-  // device can trigger it, since the hotplug callback is registered MATCH_ANY.
-  // Postpone the rescan until the capture has ended.
-  if (!_state->is_working())
+  if (!_device_rescan_gate->defer_if_capturing())
     return false;
   pxv_info("Hotplug: capture in progress, device rescan deferred");
-  _device_rescan_pending = true;
   return true;
-}
-
-void SigSession::run_deferred_device_rescan_() {
-  // A new capture may already be running (re_start()); keep the request
-  // pending, it will run when that capture releases the capture owner.
-  if (!_device_rescan_pending || _state->is_working())
-    return;
-  _device_rescan_pending = false;
-  pxv_info("Hotplug: running deferred device rescan");
-  rescan_and_notify_arrival_();
 }
 
 void SigSession::rescan_and_notify_arrival_() {
