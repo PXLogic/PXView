@@ -430,6 +430,9 @@ public:
   // 强制重新扫描所有驱动（热插拔检测场景）。get_device_list 默认复用缓存，
   // 避免在设备已 dev_open 后重复 sr_driver_scan 导致 LIBUSB_ERROR_ACCESS。
 void refresh_device_list();
+  // Scanning opens every USB device and breaks a running capture. Returns true
+  // if a capture is running, in which case the rescan is postponed to its end.
+  bool defer_device_rescan_if_capturing();
 core::EventBus *get_event_bus() { return _event_bus.get(); }
 template <typename EventType> void broadcast(const EventType &ev) { _event_bus->broadcast(ev); }
 template <typename EventType> void broadcast_async(const EventType &ev) { _event_bus->broadcast_async(ev); }
@@ -718,6 +721,13 @@ std::vector<core::Subscription> _event_subscriptions;
   // underlying libusb_device has been freed (no dereference is performed).
   static void hotplug_cb_(int event, void *user_data, void *device_handle);
   void on_hotplug_event_(int event, void *device_handle);
+  // Set (main thread only) when a rescan was requested during a capture; run
+  // once the capture has ended.
+  bool _device_rescan_pending = false;
+  void run_deferred_device_rescan_();
+  // Refreshes the device list and broadcasts UsbDeviceArrived if a supported
+  // device appeared.
+  void rescan_and_notify_arrival_();
   std::unique_ptr<QTimer> reconnect_timer_;
   void start_reconnect_watchdog_();
   void on_reconnect_timeout_();
