@@ -1345,7 +1345,14 @@ void Header::on_action_set_name_triggered() {
 
 void Header::header_resize() {
   if (_context_trace) {
-    const int y = _context_trace->get_y();
+    // 内容坐标 → Header 视口坐标：绘制用 painter.translate(0, -vOffset)
+    // （paintEvent），命中测试用 pt + vOffset（mousePress/Release/Move）。
+    // 编辑框是 Header 的子控件，必须走同一换算并减去滚动偏移，否则列表一旦
+    // 滚动，输入框会落在目标行下方 vOffset 像素处（甚至移出面板/屏幕），
+    // 表现为左键点名称"点不出输入框"（见 issue #25）。
+    const int v_offset =
+        (_view.get_work_mode() != DSO) ? _view.get_vOffset() : 0;
+    const int y = _context_trace->get_y() - v_offset;
     nameEdit->move(
         QPoint(_context_trace->get_leftWidth(), y - nameEdit->height() / 2));
   }

@@ -739,6 +739,10 @@ void View::resizeEvent(QResizeEvent *event) {
 void View::v_scroll_value_changed(int value) {
   _layout->set_vOffset(value);
   _header->update();
+  // 重命名编辑框按内容坐标定位（header_resize 已减去 vOffset）；滚动后
+  // 同步挪一次，否则正在编辑的输入框（Windows 下是独立弹出窗，按 nameEdit
+  // 的位置跟随）会留在旧位置，和所在行错开。
+  _header->header_resize();
   // P0: a pure vertical scroll does not change signal content, so do NOT mark
   // the decode/signal pixmap dirty. SignalPixmapPass sees the vOffset change
   // and reuses the cached bitmap via a vertical shift + exposed-band rebuild.
