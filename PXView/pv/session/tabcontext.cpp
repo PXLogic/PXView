@@ -462,11 +462,12 @@ void TabContext::release_borrow()
 // on_rev_end_packet 拷贝路径唯一负责（数据代 Frozen → owner doc）。
 
 // 架构重构 Phase 3：设备意图协议 —— 收割阶段。
-// 从 View 层收集通道 UI 布局（view_index/v_offset/own_height，标签页布局的
-// 单一真相来源；Task 7: visible 已不再是 Core 序列化字段），连同当前
-// SignalModel 通道状态（enabled/名称/vfactor/trig_type 等）回写本标签页的
-// _document 意图存储。切走后全局设备可被其他标签页自由切换，本标签页状态
-// 完整保存于文档中，activate() 时经 apply_device_intent() 原样恢复。
+// 把当前 SignalModel 通道状态（enabled/名称/vfactor/trig_type 等）与 View 侧
+// 几何镜像（v_offset/own_height 等）回写本标签页的 _document 意图存储。
+// 顺序权威在 Core：view_index 已由 SignalLayoutModel 持有，
+// save_signal_config()/save_decoder_layout() 只合并几何、不覆盖已登记键的
+// view_index。切走后全局设备可被其他标签页自由切换，本标签页状态完整保存于
+// 文档中，activate() 时经 apply_device_intent() 原样恢复。
 void TabContext::harvest_device_state()
 {
     // 数据模型重构步骤6：借用态下当前设备/模型都属于被借用的文档，收割会把
