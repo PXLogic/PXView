@@ -323,6 +323,19 @@ pv_add_qtest(test_view_index_invariants
     ${PXVIEW_INCLUDE_DIR}/pv/view/view_index_invariants.cpp
 )
 
+# ==== 通道顺序归一化 / 信号分组自动归类（纯数据算法）====
+# Issue #25 回归防线：order 算法已从 ViewSignalSync 抽到 signal_order.cpp
+# （零 Trace/QWidget 依赖），本目标只编译该纯算法 TU + QtTest。
+# 锁死：
+#   1) 新添加的解码行默认锚定到其绑定逻辑通道中最后一条之后（不是列表末尾）；
+#   2) 已有显式 view_index（拖动/配置恢复）的解码行永不被锚定拉回；
+#   3) 解码行与包含其绑定通道的相邻组自动归并；不归并时独立成组；
+#   4) 任何情况下 view_index 都是 0..n-1 排列且每组内序号连续（不变量 1/2）。
+pv_add_qtest(test_signal_order
+    view/test_signal_order.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/view/signal_order.cpp
+)
+
 # ==== View layer tests (header-only mocks) ====
 pv_add_qtest(test_view_layout
     view/test_view_layout.cpp
