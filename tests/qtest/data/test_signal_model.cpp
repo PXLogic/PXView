@@ -867,18 +867,21 @@ void TestSignalModel::SaveWithModelsSetsValid() {
     QCOMPARE(QString::fromStdString(s0.name), QStringLiteral("D0"));
     QCOMPARE(QString::fromStdString(s0.colour), QStringLiteral("#FF0000"));
     QCOMPARE(s0.trig_type, (int)SignalModel::POSTRIG);
-    QCOMPARE(s0.view_index, 0);
-    QCOMPARE(s0.v_offset, 10);
-    QCOMPARE(s0.own_height, 50);
+    ChannelLayoutState model_state;
+    QVERIFY(store.layout_model().channel_state(logic_key, &model_state));
+    QCOMPARE(model_state.view_index, 0);
+    QCOMPARE(model_state.v_offset, 10);
+    QCOMPARE(model_state.own_height, 50);
 
     const ChannelConfig &s1 = cfg.channels[1];
     QCOMPARE(s1.index, 1);
     QVERIFY(!s1.enabled);
     QCOMPARE(QString::fromStdString(s1.colour), QStringLiteral("#00FF00"));
     QCOMPARE(s1.trig_type, (int)SignalModel::NEGTRIG);
-    QCOMPARE(s1.view_index, 1);
-    QCOMPARE(s1.v_offset, 20);
-    QCOMPARE(s1.own_height, 60);
+    QVERIFY(store.layout_model().channel_state(logic_key1, &model_state));
+    QCOMPARE(model_state.view_index, 1);
+    QCOMPARE(model_state.v_offset, 20);
+    QCOMPARE(model_state.own_height, 60);
 }
 
 void TestSignalModel::MixedTypeSameIndexKeepsSeparateLayout() {
@@ -941,18 +944,21 @@ void TestSignalModel::MixedTypeSameIndexKeepsSeparateLayout() {
     const ChannelConfig &s_logic = cfg.channels[0];
     QCOMPARE(s_logic.type, (int)SR_CHANNEL_LOGIC);
     QCOMPARE(s_logic.index, 0);
-    QCOMPARE(s_logic.view_index, 0);
-    QCOMPARE(s_logic.v_offset, 10);
-    QCOMPARE(s_logic.own_height, 50);
     QCOMPARE(QString::fromStdString(s_logic.colour), QStringLiteral("#FF0000"));
+    ChannelLayoutState st;
+    QVERIFY(store.layout_model().channel_state(logic_key, &st));
+    QCOMPARE(st.view_index, 0);
+    QCOMPARE(st.v_offset, 10);
+    QCOMPARE(st.own_height, 50);
 
     const ChannelConfig &s_dso = cfg.channels[1];
     QCOMPARE(s_dso.type, (int)SR_CHANNEL_DSO);
     QCOMPARE(s_dso.index, 0);
-    QCOMPARE(s_dso.view_index, 5);
-    QCOMPARE(s_dso.v_offset, 70);
-    QCOMPARE(s_dso.own_height, 90);
     QCOMPARE(QString::fromStdString(s_dso.colour), QStringLiteral("#00FF00"));
+    QVERIFY(store.layout_model().channel_state(dso_key, &st));
+    QCOMPARE(st.view_index, 5);
+    QCOMPARE(st.v_offset, 70);
+    QCOMPARE(st.own_height, 90);
 }
 
 void TestSignalModel::JsonHasChannelKeyFields() {
@@ -1077,9 +1083,12 @@ void TestSignalModel::JsonRoundTripPreservesChannels() {
     QCOMPARE((int)ch.offset, 4);
     QCOMPARE((int)ch.zero_offset, 5);
     QCOMPARE(ch.trig_type, 2);
-    QCOMPARE(ch.view_index, 1);
-    QCOMPARE(ch.v_offset, 8);
-    QCOMPARE(ch.own_height, 40);
+    // 布局字段由布局模型持有（唯一权威），从 JSON 导入。
+    ChannelLayoutState st;
+    QVERIFY(store.layout_model().channel_state({(int)SR_CHANNEL_DSO, 0}, &st));
+    QCOMPARE(st.view_index, 1);
+    QCOMPARE(st.v_offset, 8);
+    QCOMPARE(st.own_height, 40);
     QCOMPARE(ch.type, (int)SR_CHANNEL_DSO);
     QCOMPARE(QString::fromStdString(ch.name), QStringLiteral("D0"));
     QCOMPARE(QString::fromStdString(ch.colour), QStringLiteral("#ABCDEF"));

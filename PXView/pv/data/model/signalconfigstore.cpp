@@ -47,9 +47,12 @@ QJsonObject SignalConfigStore::signal_config_to_json() const {
     ch_obj["offset"] = ch.offset;
     ch_obj["zero_offset"] = ch.zero_offset;
     ch_obj["trig_type"] = ch.trig_type;
-    ch_obj["view_index"] = ch.view_index;
-    ch_obj["v_offset"] = ch.v_offset;
-    ch_obj["own_height"] = ch.own_height;
+    // 布局字段从唯一权威 SignalLayoutModel 读取，保持 .pxc / 会话 JSON 键不变。
+    ChannelLayoutState st;
+    _layout.channel_state({ch.type, ch.index}, &st);
+    ch_obj["view_index"] = st.view_index;
+    ch_obj["v_offset"] = st.v_offset;
+    ch_obj["own_height"] = st.own_height;
     // Task 3: 原 MainWindow::gen_config_json 直访 view::Signal 写入的字段，
     // 统一使用 ChannelConfig 字段名（不保留 strigger/trigValue/zeroPos/
     // mapUnit/mapMin/mapMax/mapDefault/colour/type/name/vfactor 旧 key）。
@@ -67,7 +70,7 @@ QJsonObject SignalConfigStore::signal_config_to_json() const {
 
   // 解码器布局随 tab 会话 JSON 持久化（workspace.json，无旧版兼容负担）。
   QJsonArray dec_layout_array;
-  for (const auto &[index, st] : _decoder_layout) {
+  for (const auto &[index, st] : _layout.decoder_layout()) {
     QJsonObject o;
     o["index"] = index;
     o["view_index"] = st.view_index;
@@ -87,6 +90,9 @@ void SignalConfigStore::signal_config_from_json(const QJsonObject &obj) {
   _signal_config.demo_operation_mode = obj["demo_operation_mode"].toString();
 
   _signal_config.channels.clear();
+  // 布局唯一权威整表重置：通道布局随下方 channels 逐项导入，解码器布局随
+  // decoder_layout 字段导入（缺省即清空，与旧版语义一致）。
+  _layout.clear();
   if (obj.contains("channels")) {
     QJsonArray ch_array = obj["channels"].toArray();
     for (const auto &ch_val : ch_array) {
@@ -109,12 +115,6 @@ void SignalConfigStore::signal_config_from_json(const QJsonObject &obj) {
                                        : 0);
       cfg.trig_type =
           ch_obj.contains("trig_type") ? ch_obj["trig_type"].toInt() : 0;
-      cfg.view_index =
-          ch_obj.contains("view_index") ? ch_obj["view_index"].toInt() : -1;
-      cfg.v_offset =
-          ch_obj.contains("v_offset") ? ch_obj["v_offset"].toInt() : 0;
-      cfg.own_height =
-          ch_obj.contains("own_height") ? ch_obj["own_height"].toInt() : -1;
       // Task 3: 读取原 MainWindow 路径补齐的字段。
       cfg.type = ch_obj.contains("type") ? ch_obj["type"].toInt() : 0;
       cfg.name = ch_obj.contains("name") ? ch_obj["name"].toString().toStdString()
@@ -143,11 +143,20 @@ void SignalConfigStore::signal_config_from_json(const QJsonObject &obj) {
           ch_obj.contains("map_min") ? ch_obj["map_min"].toDouble() : 0.0;
       cfg.map_max =
           ch_obj.contains("map_max") ? ch_obj["map_max"].toDouble() : 0.0;
+      // 布局字段导入布局模型（唯一权威），不进入 ChannelConfig。
+      ChannelLayoutState layout_state;
+      layout_state.view_index =
+          ch_obj.contains("view_index") ? ch_obj["view_index"].toInt() : -1;
+      layout_state.v_offset =
+          ch_obj.contains("v_offset") ? ch_obj["v_offset"].toInt() : 0;
+      layout_state.own_height =
+          ch_obj.contains("own_height") ? ch_obj["own_height"].toInt() : -1;
+      _layout.import_channel_state({cfg.type, cfg.index}, layout_state);
       _signal_config.channels.push_back(cfg);
     }
   }
 
-  _decoder_layout.clear();
+  DecoderLayoutMap decoder_layout;
   if (obj.contains("decoder_layout")) {
     for (const auto &v : obj["decoder_layout"].toArray()) {
       const QJsonObject o = v.toObject();
@@ -156,30 +165,12 @@ void SignalConfigStore::signal_config_from_json(const QJsonObject &obj) {
           o.contains("view_index") ? o["view_index"].toInt() : -1;
       st.own_height =
           o.contains("own_height") ? o["own_height"].toInt() : -1;
-      _decoder_layout[o["index"].toInt()] = st;
+      decoder_layout[o["index"].toInt()] = st;
     }
   }
+  _layout.import_decoder_layout(decoder_layout);
 
   _signal_config.is_valid = true;
-}
-
-void SignalConfigStore::sync_channel_view_indices(
-    const ChannelLayoutMap &layout) {
-  for (auto &ch : _signal_config.channels) {
-    const auto it = layout.find({ch.type, ch.index});
-    if (it != layout.end())
-      ch.view_index = it->second.view_index;
-  }
-}
-
-void SignalConfigStore::decoder_layout_remove_at(int index) {
-  DecoderLayoutMap next;
-  for (const auto &[k, v] : _decoder_layout) {
-    if (k == index)
-      continue;
-    next[k > index ? k - 1 : k] = v;
-  }
-  _decoder_layout.swap(next);
 }
 
 void SignalConfigStore::save_signal_config(
@@ -191,7 +182,8 @@ void SignalConfigStore::save_signal_config(
     return;
   }
 
-  // 捕获旧 work_mode（供 view_index 继承判断），必须在下方覆盖前读取。
+  // 捕获旧 work_mode：跨模式时通道顺序失效（几何保留），见函数尾部。
+  const bool had_config = _signal_config.is_valid;
   const int old_work_mode = _signal_config.work_mode;
 
   _signal_config.work_mode = agent->get_work_mode();
@@ -205,16 +197,6 @@ void SignalConfigStore::save_signal_config(
 
   if (_signal_config.is_demo)
     _signal_config.demo_operation_mode = agent->get_demo_operation_mode();
-
-  // 保存旧配置的布局信息，用于为不在 channel_layout 中的通道（被禁用且
-  // 已从 View 的 _own_signals 中移除的通道）保留其 v_offset / own_height。
-  // view_index 的继承见下方 else 分支：仅在 work_mode 与通道类型都未变化时
-  // 继承（修复禁用通道重新启用后排到尾部的问题），跨模式仍写 -1 由
-  // normalize_view_indices() 按类型 + index 统一赋值，防止过期 view_index
-  // 跨模式传播导致通道交错排序。
-  std::map<ChannelLayoutKey, ChannelConfig> old_channels;
-  for (const auto &ch : _signal_config.channels)
-    old_channels[{ch.type, ch.index}] = ch;
 
   _signal_config.channels.clear();
   int mode = _signal_config.work_mode;
@@ -323,50 +305,17 @@ void SignalConfigStore::save_signal_config(
       cfg.colour = "default";
     }
 
-    // UI 布局状态：从 channel_layout 按 index 匹配写入；map 中无此 index
-    // 时不从旧配置继承 view_index（防止过期值跨模式传播），只继承
-    // v_offset / own_height（不影响排序）。view_index 写 -1，由
-    // normalize_view_indices() 按类型 + index 赋正确默认值。
-    auto layout_it = channel_layout.find(channel_key);
-    if (layout_it != channel_layout.end()) {
-      cfg.view_index = layout_it->second.view_index;
-      cfg.v_offset = layout_it->second.v_offset;
-      cfg.own_height = layout_it->second.own_height;
-    } else {
-      auto old_it = old_channels.find(channel_key);
-      if (old_it == old_channels.end()) {
-        // Older JSON did not carry `type`; only that invalid type value may
-        // fall back to index-only matching. Never alias two valid channel
-        // types that happen to share an index.
-        old_it = std::find_if(
-            old_channels.begin(), old_channels.end(),
-            [&cfg](const auto &entry) {
-              return entry.first.index == cfg.index && entry.first.type == 0;
-            });
-      }
-      if (old_it != old_channels.end()) {
-        // 继承 v_offset / own_height。
-        cfg.v_offset = old_it->second.v_offset;
-        cfg.own_height = old_it->second.own_height;
-        // 修复（禁用通道重新启用后排到尾部）：通道被禁用期间会被
-        // SigSession::reload() 从 SignalModel 列表移除（reload 只为 enabled
-        // 通道建模型），View 侧 Removed 事件随之删除其 view::Signal ——
-        // 之后任何 save_signal_config 的 channel_layout 里都没有该通道。
-        // 原逻辑此时把 view_index 强制写 -1，重新启用后归一化把它排到
-        // 所有显式 view_index 通道之后（尾部）。
-        // 现在仅在 work_mode 与通道类型都未变化时继承 view_index，保持
-        // 原防跨模式过期传播的设计意图（跨模式仍写 -1）。
-        if (old_work_mode == mode && old_it->second.type == cfg.type &&
-            old_it->second.view_index >= 0) {
-          cfg.view_index = old_it->second.view_index;
-        } else {
-          cfg.view_index = -1;
-        }
-      }
-    }
-
+    // 布局不在这里写：顺序以 SignalLayoutModel 为唯一权威，几何由函数尾部
+    // 用 channel_layout 镜像合并（只覆盖 v_offset / own_height，已登记键的
+    // view_index 保持不变；禁用期间未出现在镜像里的通道，其布局条目仍保留
+    // 在模型中，重新启用后即恢复原顺序）。
     _signal_config.channels.push_back(cfg);
   }
+
+  // 合并 View 采集的几何镜像（不改已登记键的顺序），随后处理跨模式失效。
+  _layout.merge_channel_geometry(channel_layout);
+  if (had_config && old_work_mode != mode)
+    _layout.reset_channel_view_indices();
 
   _signal_config.is_valid = true;
 }

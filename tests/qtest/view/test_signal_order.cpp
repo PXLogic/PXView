@@ -36,12 +36,12 @@
 #include <set>
 #include <vector>
 
-#include "pv/view/signal_order.h"
+#include "pv/data/model/signal_order.h"
 
-using pv::view::compute_signal_group_members;
-using pv::view::normalize_signal_order;
-using pv::view::SignalKind;
-using pv::view::SignalOrderEntry;
+using pv::data::compute_signal_group_members;
+using pv::data::normalize_signal_order;
+using pv::data::SignalKind;
+using pv::data::SignalOrderEntry;
 
 namespace {
 

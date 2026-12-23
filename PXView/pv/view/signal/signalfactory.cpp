@@ -198,25 +198,22 @@ void SignalFactory::update_signals(std::vector<std::unique_ptr<Signal>> &current
     // across model rebuilds triggered by reload().
     restore_ui_state(current_signals, saved_state);
 
-    // If there is a SessionDocument with a valid SignalConfig, apply its
-    // persisted layout state to override the saved_state. This ensures that
-    // layouts persisted via .pxc files are restored even if the old Signal
-    // objects had default layouts (e.g., after a previous capture reset).
+    // Core 布局模型（SignalLayoutModel）是布局唯一权威：覆盖 saved_state，
+    // 保证 .pxc / 标签页文档恢复的布局在模型重建后仍然生效。
     auto *doc = source->get_active_document();
     if (doc && doc->get_signal_config().is_valid) {
-      const auto &cfg = doc->get_signal_config();
+      const auto &layout = doc->layout_model().channel_layout();
       for (auto &sig : current_signals) {
-        auto it = std::find_if(cfg.channels.begin(), cfg.channels.end(),
-                               [&](const data::ChannelConfig &ch) {
-                                 return ch.index == sig->get_index();
-                               });
-        if (it != cfg.channels.end()) {
-          if (it->view_index >= 0)
-            sig->set_view_index(it->view_index);
-          sig->set_v_offset(it->v_offset);
-          if (it->own_height >= 0)
-            sig->set_own_height(it->own_height);
-        }
+        const int sig_type =
+            sig->model() ? sig->model()->type() : sig->signal_type();
+        const auto it = layout.find({sig_type, sig->get_index()});
+        if (it == layout.end())
+          continue;
+        if (it->second.view_index >= 0)
+          sig->set_view_index(it->second.view_index);
+        sig->set_v_offset(it->second.v_offset);
+        if (it->second.own_height >= 0)
+          sig->set_own_height(it->second.own_height);
       }
     }
 
@@ -240,19 +237,19 @@ void SignalFactory::update_signals(std::vector<std::unique_ptr<Signal>> &current
       if (!exists) {
         auto new_sig = create_signal(model, data_source);
         if (new_sig) {
-          // Restore layout from config
+          // Restore layout from Core layout model
           if (doc && doc->get_signal_config().is_valid) {
-            const auto &cfg = doc->get_signal_config();
-            auto it = std::find_if(cfg.channels.begin(), cfg.channels.end(),
-                                   [&](const data::ChannelConfig &ch) {
-                                     return ch.index == new_sig->get_index();
-                                   });
-            if (it != cfg.channels.end()) {
-              if (it->view_index >= 0)
-                new_sig->set_view_index(it->view_index);
-              new_sig->set_v_offset(it->v_offset);
-              if (it->own_height >= 0)
-                new_sig->set_own_height(it->own_height);
+            const auto &layout = doc->layout_model().channel_layout();
+            const int new_type = new_sig->model()
+                                     ? new_sig->model()->type()
+                                     : new_sig->signal_type();
+            const auto it = layout.find({new_type, new_sig->get_index()});
+            if (it != layout.end()) {
+              if (it->second.view_index >= 0)
+                new_sig->set_view_index(it->second.view_index);
+              new_sig->set_v_offset(it->second.v_offset);
+              if (it->second.own_height >= 0)
+                new_sig->set_own_height(it->second.own_height);
             }
           }
           current_signals.push_back(std::move(new_sig));

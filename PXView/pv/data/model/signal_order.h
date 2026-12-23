@@ -18,20 +18,22 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
-#ifndef PXVIEW_PV_VIEW_SIGNAL_ORDER_H
-#define PXVIEW_PV_VIEW_SIGNAL_ORDER_H
+#ifndef PXVIEW_PV_DATA_SIGNAL_ORDER_H
+#define PXVIEW_PV_DATA_SIGNAL_ORDER_H
 
 #include <cstddef>
 #include <set>
 #include <vector>
 
 namespace pv {
-namespace view {
+namespace data {
 
 // ---------------------------------------------------------------------------
 // 通道显示顺序 / 分组排序算法 —— 纯数据自由函数（零 Trace/QWidget 依赖，可单测）
 // ---------------------------------------------------------------------------
-// 从 ViewSignalSync::normalize_view_indices() / compute_signal_groups() 抽出。
+// 从 ViewSignalSync::normalize_view_indices() / compute_signal_groups() 抽到
+// Core data 层：顺序规则归数据层所有（唯一权威存储是 pv::data::SignalLayoutModel），
+// View 只做镜像。
 // 两个函数原来直接操作 Trace*，无法在不构造 QObject + 渲染依赖链的情况下
 // 单测；这里改为只吃轻量描述符 SignalOrderEntry，由 ViewSignalSync 做
 // Trace* ↔ Entry 的搬运适配。算法规则只有一处实现，测试和生产走同一份代码。
@@ -86,7 +88,7 @@ void normalize_signal_order(std::vector<SignalOrderEntry> &entries,
 std::vector<std::vector<int>> compute_signal_group_members(
     const std::vector<SignalOrderEntry> &entries);
 
-} // namespace view
+} // namespace data
 } // namespace pv
 
-#endif // PXVIEW_PV_VIEW_SIGNAL_ORDER_H
+#endif // PXVIEW_PV_DATA_SIGNAL_ORDER_H

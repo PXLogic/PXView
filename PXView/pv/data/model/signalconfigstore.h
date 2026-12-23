@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "pv/data/model/signallayoutmodel.h"
+
 namespace pv {
 
 namespace data {
@@ -25,42 +27,9 @@ namespace data {
 class SignalModel;
 class IDeviceConfigPort;
 
-// NOTE: view_index/v_offset/own_height are UI layout fields that conceptually
-// belong to the View layer. They remain in ChannelConfig for .pxc serialization
-// compatibility. Full migration to pv::view::DockUiState is deferred pending
-// .pxc format extension (see fix-remaining-architecture-issues spec C3).
-struct ChannelLayoutKey {
-  int type;
-  int index;
-
-  bool operator<(const ChannelLayoutKey &other) const noexcept {
-    return type != other.type ? type < other.type : index < other.index;
-  }
-};
-
-struct ChannelLayoutState {
-  int view_index;
-  int v_offset;
-  int own_height;
-  ChannelLayoutState() : view_index(-1), v_offset(0), own_height(-1) {}
-};
-
-using ChannelLayoutMap = std::map<ChannelLayoutKey, ChannelLayoutState>;
-using ChannelColourMap = std::map<ChannelLayoutKey, std::string>;
-
-// 解码器布局（per-tab，随 workspace.json 的 session JSON 持久化）。键是解码器
-// 在文档解码器列表中的位置序号（与 DecodeTrace::get_index() 同源）；删除中间
-// 的解码器时由 decoder_layout_remove_at() 整体左移，保持键与轨道对齐。
-// .pxc 里的 DecoderStack::view_index_hint/height_hint 只承担"设备档案出生"的
-// 回退，不再是 per-tab 顺序的存储。
-struct DecoderLayoutState {
-  int view_index;
-  int own_height;
-  DecoderLayoutState() : view_index(-1), own_height(-1) {}
-};
-
-using DecoderLayoutMap = std::map<int, DecoderLayoutState>;
-
+// 布局状态（顺序/几何）的唯一权威是 SignalLayoutModel（见 signallayoutmodel.h），
+// 由本类持有并直接参与序列化。ChannelConfig 只保留通道的硬件/元数据字段，
+// 不再携带 view_index/v_offset/own_height 副本。
 struct ChannelConfig {
   int index;
   bool enabled;
@@ -72,10 +41,6 @@ struct ChannelConfig {
   uint16_t zero_offset;
   int trig_type;  // R2: Logic 通道触发类型 (SignalModel::LogicTrigType)，仅
                   // LOGIC 模式有意义
-  int view_index; // UI 布局：通道在视图中的顺序，-1
-                  // 表示未设置（按启用顺序派生）
-  int v_offset;   // UI 布局：垂直偏移
-  int own_height; // UI 布局：轨道高度，-1 表示自动高度
   // purify-architecture-concepts Task 3: 补齐原 MainWindow::gen_config_json
   // 直访 view::Signal 写入的字段，使 SignalConfigStore 成为 .pxc channel 配置
   // 唯一序列化路径。下述字段统一使用 ChannelConfig 字段名，不再保留 MainWindow
@@ -93,7 +58,7 @@ struct ChannelConfig {
   ChannelConfig()
       : index(0), enabled(false), vdiv_mv(0), coupling(0),
         map_default(true), hw_offset(0), offset(0), zero_offset(0),
-        trig_type(0), view_index(-1), v_offset(0), own_height(-1), type(0),
+        trig_type(0), type(0),
         vfactor(0), trig_value(0), map_min(0.0), map_max(0.0) {}
 };
 
@@ -145,11 +110,10 @@ public:
   const SignalConfig &get_signal_config() const { return _signal_config; }
   SignalConfig &get_signal_config() { return _signal_config; }
 
-  // 把 View 层归一化后的通道 view_index 回写到已保存的通道配置。
-  // 否则后续 apply_device_intent → rebuild_signals_from_config 会用旧
-  // view_index 重建通道，与新锚定解码行的 view_index 冲突（同值撞车时
-  // 解码行在 tie-break 中输给逻辑通道，被挤离锚点位置）。
-  void sync_channel_view_indices(const ChannelLayoutMap &layout);
+  // 布局唯一权威：顺序（view_index）、几何（v_offset/own_height）、解码器布局。
+  SignalLayoutModel &layout_model() { return _layout; }
+  const SignalLayoutModel &layout_model() const { return _layout; }
+
   void set_pending_config(const SignalConfig &cfg) {
     _pending_device_config = cfg;
   }
@@ -160,21 +124,24 @@ public:
   }
 
   // --- decoder layout (per-tab, serialized inside signal_config JSON) ---
+  // 合并 View 采集的解码行几何；已登记键的 view_index 以 _layout 为准。
   void save_decoder_layout(const DecoderLayoutMap &layout) {
-    _decoder_layout = layout;
+    _layout.merge_decoder_geometry(layout);
   }
   const DecoderLayoutMap &get_decoder_layout() const {
-    return _decoder_layout;
+    return _layout.decoder_layout();
   }
   // 删除位置 index 的解码器后调用：抹掉该项并把其后项整体左移一位。
-  void decoder_layout_remove_at(int index);
-  void decoder_layout_clear() { _decoder_layout.clear(); }
+  void decoder_layout_remove_at(int index) {
+    _layout.decoder_remove_at(index);
+  }
+  void decoder_layout_clear() { _layout.clear_decoder_layout(); }
 
 private:
   IDeviceConfigPort *_device_port;
   SignalConfig _signal_config;
   SignalConfig _pending_device_config;
-  DecoderLayoutMap _decoder_layout;
+  SignalLayoutModel _layout;
 };
 
 } // namespace data

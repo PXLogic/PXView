@@ -203,14 +203,19 @@ std::shared_ptr<LogicSnapshot> get_logic_snapshot_shared() override { return _lo
                                              channel_colours);
   }
   void apply_signal_config() { _signal_config_store->apply_signal_config(); }
-  void sync_channel_view_indices(const ChannelLayoutMap &layout) {
-    _signal_config_store->sync_channel_view_indices(layout);
+  // 布局唯一权威（顺序/几何/解码器布局）—— Core data 层持有，View 只读镜像。
+  SignalLayoutModel &layout_model() {
+    return _signal_config_store->layout_model();
+  }
+  const SignalLayoutModel &layout_model() const {
+    return _signal_config_store->layout_model();
   }
   void apply_pending_config() {
     _signal_config_store->apply_pending_config();
   }
 
   // --- decoder layout（per-tab，随 signal_config JSON 一起序列化）---
+  // 合并 View 采集的解码行几何；已登记键的 view_index 以 layout_model() 为准。
   void save_decoder_layout(const DecoderLayoutMap &layout) {
     _signal_config_store->save_decoder_layout(layout);
   }

@@ -18,13 +18,13 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
-#include "pv/view/signal_order.h"
+#include "pv/data/model/signal_order.h"
 
 #include <algorithm>
 #include <map>
 
 namespace pv {
-namespace view {
+namespace data {
 
 namespace {
 
@@ -257,5 +257,5 @@ std::vector<std::vector<int>> compute_signal_group_members(
   return groups;
 }
 
-} // namespace view
+} // namespace data
 } // namespace pv

@@ -51,6 +51,8 @@ add_library(pxview-data STATIC
     document/sessiondata.cpp
     document/sessiondocument.cpp
     model/signalconfigstore.cpp
+    model/signallayoutmodel.cpp
+    model/signal_order.cpp
     stack/decoderstack.cpp
     stack/mathstack.cpp
     stack/spectrumstack.cpp

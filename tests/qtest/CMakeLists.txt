@@ -323,9 +323,9 @@ pv_add_qtest(test_view_index_invariants
     ${PXVIEW_INCLUDE_DIR}/pv/view/view_index_invariants.cpp
 )
 
-# ==== 通道顺序归一化 / 信号分组自动归类（纯数据算法）====
-# Issue #25 回归防线：order 算法已从 ViewSignalSync 抽到 signal_order.cpp
-# （零 Trace/QWidget 依赖），本目标只编译该纯算法 TU + QtTest。
+# ==== 通道顺序归一化 / 信号分组自动归类（Core data 层纯算法）====
+# Issue #25 回归防线：order 算法位于 data 层 pv/data/model/signal_order.cpp
+# （零 Trace/QWidget 依赖），顺序权威为同层 SignalLayoutModel。
 # 锁死：
 #   1) 新添加的解码行默认锚定到其绑定逻辑通道中最后一条之后（不是列表末尾）；
 #   2) 已有显式 view_index（拖动/配置恢复）的解码行永不被锚定拉回；
@@ -333,8 +333,20 @@ pv_add_qtest(test_view_index_invariants
 #   4) 任何情况下 view_index 都是 0..n-1 排列且每组内序号连续（不变量 1/2）。
 pv_add_qtest(test_signal_order
     view/test_signal_order.cpp
-    ${PXVIEW_INCLUDE_DIR}/pv/view/signal_order.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/model/signal_order.cpp
 )
+
+# ==== Core 布局模型（顺序唯一权威 / 几何镜像 / 跨模式失效）====
+pv_add_qtest(test_signal_layout_model
+    data/test_signal_layout_model.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/model/signallayoutmodel.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/model/signal_order.cpp
+)
+target_include_directories(test_signal_layout_model PRIVATE
+    ${CMAKE_SOURCE_DIR}/libsigrok/include
+    ${CMAKE_SOURCE_DIR}/common
+)
+target_link_libraries(test_signal_layout_model PRIVATE -lglib-2.0)
 
 # ==== View layer tests (header-only mocks) ====
 pv_add_qtest(test_view_layout
@@ -821,6 +833,8 @@ pv_add_qtest(test_signal_model
     data/test_signal_model.cpp
     ${PXVIEW_INCLUDE_DIR}/pv/data/model/signalmodel.cpp
     ${PXVIEW_INCLUDE_DIR}/pv/data/model/signalconfigstore.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/model/signallayoutmodel.cpp
+    ${PXVIEW_INCLUDE_DIR}/pv/data/model/signal_order.cpp
     ${PXVIEW_INCLUDE_DIR}/pv/data/snapshot/snapshot.cpp
 )
 target_include_directories(test_signal_model PRIVATE

@@ -60,7 +60,8 @@
 #include "pv/base/log.h"
 #include "pv/session/sigsession.h"
 
-#include "pv/view/signal_order.h"
+#include "pv/data/model/signallayoutmodel.h"
+#include "pv/data/model/signal_order.h"
 #include "pv/view/signal/analogsignal.h"
 #include "pv/view/trace/decodetrace.h"
 #include "pv/view/signal/dsosignal.h"
@@ -85,6 +86,21 @@ namespace view {
 ViewSignalSync::ViewSignalSync(View *view) : _view(view) {}
 
 namespace {
+using pv::data::SignalKind;
+using pv::data::SignalOrderEntry;
+
+// 当前 View 所属标签页的文档（布局模型宿主）：优先取数据同步委托已绑定的
+// 文档，其次回退到会话活动文档。
+pv::data::SessionDocument *document_of(View *view) {
+  if (!view)
+    return nullptr;
+  if (view->data_sync_delegate() && view->data_sync_delegate()->document_ptr())
+    return view->data_sync_delegate()->document_ptr();
+  if (view->session_ptr())
+    return view->session_ptr()->get_active_document();
+  return nullptr;
+}
+
 // 解码轨道绑定的逻辑通道编号集合（probe 绑定值即逻辑通道 index）。
 std::set<int> decoder_bound_logic_indices(Trace *t) {
   std::set<int> bound;
@@ -150,7 +166,7 @@ void ViewSignalSync::compute_signal_groups() {
     groupable.push_back(t);
   }
 
-  const auto members = compute_signal_group_members(entries);
+  const auto members = pv::data::compute_signal_group_members(entries);
   int group_id = 0;
   for (const auto &mem : members) {
     SignalGroup group;
@@ -173,72 +189,17 @@ void ViewSignalSync::compute_signal_groups() {
   }
 }
 
-void ViewSignalSync::persist_layout_to_document() {
-  pv::data::SessionDocument *doc = nullptr;
-  if (_view->data_sync_delegate() && _view->data_sync_delegate()->document_ptr())
-    doc = _view->data_sync_delegate()->document_ptr();
-  if (!doc && _view->session_ptr())
-    doc = _view->session_ptr()->get_active_document();
-  if (!doc)
-    return;
-
-  // 只有当文档里保存的通道顺序与当前 View 轨道顺序一致时才回写。
-  // 设备档案 (.pxc) 刚载入、或文档配置来自另一状态时，二者顺序不同：
-  // 此时文档配置是待应用的权威来源，归一化结果不能反向覆盖它（否则
-  // 会把用户自定义的通道顺序抹成默认顺序）。
-  const auto &cfg = doc->get_signal_config();
-  if (!cfg.is_valid || cfg.channels.empty())
-    return;
-
-  std::map<int, int> trace_view_by_channel;
-  for (const auto &sig : _view->get_own_signals()) {
-    if (!sig || sig->signal_type() != SR_CHANNEL_LOGIC)
-      continue;
-    if (sig->get_view_index() >= 0)
-      trace_view_by_channel[sig->get_index()] = sig->get_view_index();
-  }
-
-  auto sorted_order = [](std::vector<std::pair<int, int>> v) {
-    std::sort(v.begin(), v.end());
-    std::vector<int> out;
-    out.reserve(v.size());
-    for (const auto &p : v)
-      out.push_back(p.second);
-    return out;
-  };
-
-  std::vector<std::pair<int, int>> cfg_pairs;
-  for (const auto &ch : cfg.channels) {
-    if (ch.view_index >= 0 && trace_view_by_channel.count(ch.index))
-      cfg_pairs.emplace_back(ch.view_index, ch.index);
-  }
-  std::vector<std::pair<int, int>> trace_pairs;
-  for (const auto &kv : trace_view_by_channel)
-    trace_pairs.emplace_back(kv.second, kv.first);
-  if (sorted_order(cfg_pairs) != sorted_order(trace_pairs))
-    return;
-
-  pv::data::ChannelLayoutMap channel_layout;
-  for (const auto &sig : _view->get_own_signals()) {
-    if (!sig)
-      continue;
-    pv::data::ChannelLayoutState st;
-    st.view_index = sig->get_view_index();
-    st.v_offset = sig->get_v_offset();
-    st.own_height = sig->get_own_height();
-    channel_layout[{sig->signal_type(), sig->get_index()}] = st;
-  }
-  doc->sync_channel_view_indices(channel_layout);
-  doc->save_decoder_layout(capture_decoder_layout());
-}
-
 void ViewSignalSync::normalize_view_indices() {
   // ====================================================================
-  // 统一 view_index 归一化函数 (redesign-channel-order-architecture)
+  // 统一 view_index 归一化事务 (redesign-channel-order-architecture)
   // ====================================================================
-  // 唯一排序算法在 signal_order.cpp 的 normalize_signal_order()（纯数据，
-  // 可独立单测：tests/qtest/view/test_signal_order.cpp）。本函数只负责
-  // Trace* 与 SignalOrderEntry 之间的搬运。
+  // 顺序的唯一权威是 Core data 层的 SignalLayoutModel（由当前标签页文档持有）：
+  //   - 本函数只负责把 Trace* 搬运成 SignalOrderEntry 交给模型的 normalize()；
+  //   - 模型用自身存储的权威顺序覆盖条目上的镜像值，执行 signal_order.cpp 的
+  //     纯算法（可独立单测：tests/qtest/view/test_signal_order.cpp），把规范
+  //     序号写回模型，再返回；
+  //   - 这里最后一步仅把返回值镜像到 Trace（View 不持有独立副本，也不回写文档）。
+  // 文档不可用时（早期启动 / 单测）退化为对条目直接跑纯算法，语义不变。
   //
   // 规则摘要：
   // 1. 显式 view_index (>=0) 的轨道按 view_index 排在前；
@@ -268,23 +229,19 @@ void ViewSignalSync::normalize_view_indices() {
     entries.push_back(std::move(e));
   }
 
-  normalize_signal_order(entries, _view->is_logic_rendering_mode());
-
-  bool changed = false;
-  for (const auto &e : entries) {
-    Trace *tr = all_traces[e.id];
-    if (tr->get_view_index() != e.view_index) {
-      changed = true;
-      tr->set_view_index(e.view_index);
-    }
+  if (auto *doc = document_of(_view)) {
+    doc->layout_model().normalize(entries, _view->is_logic_rendering_mode());
+  } else {
+    pv::data::normalize_signal_order(entries,
+                                     _view->is_logic_rendering_mode());
   }
 
-  // 归一化改变了轨道顺序 → 立即同步进当前标签页文档的通道/解码器布局
-  // 配置。否则下一拍 apply_device_intent() → rebuild_signals_from_config()
-  // 会用旧 view_index 重建通道，与新锚定解码行的 view_index 冲突（同值
-  // 撞车时解码行按 tie-break 输给逻辑通道，被挤离锚点位置）。
-  if (changed)
-    persist_layout_to_document();
+  // Trace 只是镜像：写入模型返回的规范序号。
+  for (const auto &e : entries) {
+    Trace *tr = all_traces[e.id];
+    if (tr->get_view_index() != e.view_index)
+      tr->set_view_index(e.view_index);
+  }
 
   // 不变量 1（view_index 是 0..n-1 的排列）只依赖刚赋的值，可在此立即校验。
   // 不变量 2（每个 group 内 view_index 连续）依赖 _signal_groups，而后者由
@@ -592,35 +549,40 @@ void ViewSignalSync::signals_changed(const Trace *eventTrace) {
 
 pv::data::DecoderLayoutMap ViewSignalSync::capture_decoder_layout() {
   pv::data::DecoderLayoutMap layout;
+  const auto *doc = document_of(_view);
+  const pv::data::DecoderLayoutMap *authoritative =
+      doc ? &doc->layout_model().decoder_layout() : nullptr;
   std::vector<Trace *> traces;
   _view->get_traces(ALL_VIEW, traces);
   for (auto t : traces) {
     auto *decode = t->as_decode();
     if (!decode)
       continue;
-    // .pxc 运输载具同步：save_decoders 序列化 hint，不直读 View 轨道。
-    // 这是 hint 唯一的回写出口。
-    if (auto stack = decode->decoder()) {
-      stack->set_view_index_hint(t->get_view_index());
-      stack->set_height_hint(t->get_own_height());
-    }
     pv::data::DecoderLayoutState st;
+    // 顺序以布局模型为准；模型尚无记录（新解码行尚未归一化）时退回镜像值，
+    // 随后由归一化事务登记定序。高度是 View 采集的几何镜像。
     st.view_index = t->get_view_index();
+    if (authoritative) {
+      const auto it = authoritative->find(t->get_index());
+      if (it != authoritative->end())
+        st.view_index = it->second.view_index;
+    }
     st.own_height = t->get_own_height();
+    // .pxc 运输载具同步：save_decoders 序列化 hint，不直读 View 轨道。
+    if (auto stack = decode->decoder()) {
+      stack->set_view_index_hint(st.view_index);
+      stack->set_height_hint(st.own_height);
+    }
     layout[t->get_index()] = st;
   }
   return layout;
 }
 
 void ViewSignalSync::apply_decoder_layout_from_document() {
-  pv::data::SessionDocument *doc = nullptr;
-  if (_view->data_sync_delegate() && _view->data_sync_delegate()->document_ptr())
-    doc = _view->data_sync_delegate()->document_ptr();
-  if (!doc && _view->session_ptr())
-    doc = _view->session_ptr()->get_active_document();
+  auto *doc = document_of(_view);
   if (!doc)
     return;
-  const auto &layout = doc->get_decoder_layout();
+  const auto &layout = doc->layout_model().decoder_layout();
   if (layout.empty())
     return;
 
@@ -655,6 +617,7 @@ void ViewSignalSync::rebuild_signals_from_config(
   } _rebuild_guard(_rebuild_in_progress);
 
   _view->cancel_trace_drag_interaction();
+  pv::data::SessionDocument *doc = document_of(_view);
 
 std::vector<std::unique_ptr<Signal>> old_signals = std::move(_own_signals);
 _own_signals.clear();
@@ -781,25 +744,29 @@ _own_signals.clear();
       // (which carries per-tab session state). Making it persistent would mean
       // a new per-tab field in workspace.json, never a .pxc one.
 
-      // UI 布局状态从 ChannelConfig 恢复（单一持久化状态源）：
-      // - view_index: 配置值 >= 0 时使用，否则保持 -1，由下游归一化处理
-      // - v_offset: 直接使用配置值
-      // - own_height: 配置值 >= 0 时使用，否则 DSO/Analog 保持 -1（自动高度），
+      // UI 布局状态从 Core 布局模型镜像恢复（唯一权威）：
+      // - view_index: 模型值 >= 0 时使用，否则保持 -1，由下游归一化事务定序
+      // - v_offset: 模型值（无记录则 0）
+      // - own_height: 模型值 >= 0 时使用，否则 DSO/Analog 保持 -1（自动高度），
       //   Logic 不调用 set_own_height（由 Trace 构造函数处理主题默认）
-      signal->set_v_offset(ch.v_offset);
-      if (ch.own_height >= 0) {
-        signal->set_own_height(ch.own_height);
+      pv::data::ChannelLayoutState layout_state;
+      const bool has_layout =
+          doc && doc->layout_model().channel_state({ch_type, ch.index},
+                                                   &layout_state);
+      signal->set_v_offset(has_layout ? layout_state.v_offset : 0);
+      if (has_layout && layout_state.own_height >= 0) {
+        signal->set_own_height(layout_state.own_height);
       } else if (config.work_mode == DSO || config.work_mode == ANALOG) {
         signal->set_own_height(-1);
       }
-    if (ch.view_index >= 0) {
-        signal->set_view_index(ch.view_index);
-    } else {
-      // Leave -1: normalize_view_indices() will assign a correct
-      // view_index that groups channels by type (LOGIC first,
-      // then ANALOG/DSO), preventing interleaving.
-      signal->set_view_index(-1);
-    }
+      if (has_layout && layout_state.view_index >= 0) {
+        signal->set_view_index(layout_state.view_index);
+      } else {
+        // Leave -1: normalize_view_indices() will assign a correct
+        // view_index that groups channels by type (LOGIC first,
+        // then ANALOG/DSO), preventing interleaving.
+        signal->set_view_index(-1);
+      }
       _own_signals.push_back(std::unique_ptr<Signal>(signal));
     }
   }
@@ -873,31 +840,28 @@ if (sig && sig->model()) {
     restore_doc = _view->session_ptr()->get_active_document();
   }
   if (restore_doc && restore_doc->has_signal_config()) {
+    const auto &layout = restore_doc->layout_model().channel_layout();
     const auto &cfg = restore_doc->get_signal_config();
-  // Do NOT assign a sequential default view_index here.
-  // Leave view_index=-1 for channels without a saved value.
-  // normalize_view_indices() will assign correct view_index values
-  // that group channels by type (LOGIC first, then ANALOG/DSO),
-  // preventing interleaving.
-  for (auto &sig : _own_signals) {
+    // Do NOT assign a sequential default view_index here.
+    // Leave view_index=-1 for channels without a saved value.
+    // normalize_view_indices() will assign correct view_index values
+    // that group channels by type (LOGIC first, then ANALOG/DSO),
+    // preventing interleaving.
+    for (auto &sig : _own_signals) {
       // Mixed devices reuse the same index across channel types (LOGIC ch0 vs
-      // DSO ch0), so the config lookup must match the type too. Legacy configs
-      // carry type==0; only that value may fall back to index-only matching.
-      const int sig_type = sig->model() ? sig->model()->type() : sig->signal_type();
-      auto it = std::find_if(cfg.channels.begin(), cfg.channels.end(),
-                             [&](const data::ChannelConfig &ch) {
-                               return ch.index == sig->get_index() &&
-                                      (ch.type == sig_type || ch.type == 0);
-                             });
-      if (it != cfg.channels.end()) {
-        sig->set_v_offset(it->v_offset);
-        if (it->own_height >= 0) {
-          sig->set_own_height(it->own_height);
+      // DSO ch0), so the layout key must include the type.
+      const int sig_type =
+          sig->model() ? sig->model()->type() : sig->signal_type();
+      const auto it = layout.find({sig_type, sig->get_index()});
+      if (it != layout.end()) {
+        sig->set_v_offset(it->second.v_offset);
+        if (it->second.own_height >= 0) {
+          sig->set_own_height(it->second.own_height);
         } else if (cfg.work_mode == DSO || cfg.work_mode == ANALOG) {
           sig->set_own_height(-1);
         }
-        if (it->view_index >= 0) {
-          sig->set_view_index(it->view_index);
+        if (it->second.view_index >= 0) {
+          sig->set_view_index(it->second.view_index);
         } else {
           sig->set_view_index(-1);
         }
@@ -1376,6 +1340,21 @@ bool ViewSignalSync::commit_trace_drag_order() {
     cancel_trace_drag();
     return false;
   }
+
+  // 提交顺序事务：先写入 Core 布局模型（唯一权威），再把同一顺序镜像到 Trace。
+  std::vector<SignalOrderEntry> explicit_entries;
+  explicit_entries.reserve(all_traces.size());
+  for (std::size_t i = 0; i < all_traces.size(); ++i) {
+    Trace *trace = all_traces[i];
+    SignalOrderEntry e;
+    e.kind = signal_kind_of(trace);
+    e.channel_index = trace->get_index();
+    e.view_index = static_cast<int>(i);
+    e.id = i;
+    explicit_entries.push_back(std::move(e));
+  }
+  if (auto *doc = document_of(_view))
+    doc->layout_model().apply_explicit_order(explicit_entries);
 
   for (std::size_t i = 0; i < all_traces.size(); ++i) {
     Trace *trace = all_traces[i];
