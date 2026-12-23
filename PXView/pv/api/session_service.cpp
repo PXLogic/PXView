@@ -5348,7 +5348,9 @@ Result<std::vector<DeviceInfo>> SessionService::refresh_device_list() {
         if (!_session)
             return Result<std::vector<DeviceInfo>>::Fail(ErrorCode::InternalError,
                                                          "Session is nullptr");
-        _session->refresh_device_list();
+        // During a capture, return the cached list; the rescan runs afterwards.
+        if (!_session->defer_device_rescan_if_capturing())
+            _session->refresh_device_list();
         int count = 0;
         int actived_index = -1;
         auto array = std::unique_ptr<ds_device_base_info[], decltype(&free)>(

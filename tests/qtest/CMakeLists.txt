@@ -71,7 +71,9 @@ function(pv_add_qtest target_name)
     # C++23 for std::expected (used by api/types.h Result<T>)
     target_compile_features(${target_name} PRIVATE cxx_std_23)
     # Force console subsystem on MinGW (otherwise linker looks for WinMain)
-    target_link_options(${target_name} PRIVATE -mconsole)
+    if(MINGW)
+        target_link_options(${target_name} PRIVATE -mconsole)
+    endif()
     # Memory/UB sanitizer gate (see option above).
     if(PXVIEW_ENABLE_SANITIZERS)
         target_compile_options(${target_name} PRIVATE
@@ -187,6 +189,8 @@ if(WIN32)
 elseif(NOT APPLE)
     target_link_libraries(test_capture_manager PRIVATE
         "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
+else()
+    target_link_libraries(test_capture_manager PRIVATE libsigrok)
 endif()
 
 # ==== DecodeTaskManager 离线状态机/查询单测 (Spec harden-review T8) ====
@@ -267,6 +271,8 @@ if(WIN32)
 elseif(NOT APPLE)
     target_link_libraries(test_filter_processor PRIVATE
         "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
+else()
+    target_link_libraries(test_filter_processor PRIVATE libsigrok)
 endif()
 
 # ==== Data layer tests ====
@@ -944,6 +950,8 @@ if(WIN32)
 elseif(NOT APPLE)
     target_link_libraries(test_multi_tab_session PRIVATE
         "-Wl,--whole-archive" libsigrok "-Wl,--no-whole-archive")
+else()
+    target_link_libraries(test_multi_tab_session PRIVATE libsigrok)
 endif()
 
 # ==== DiskCache 子系统 (config/mmap) ====

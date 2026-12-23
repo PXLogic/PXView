@@ -167,6 +167,12 @@ SigSession::SigSession() {
   _event_subscriptions.push_back(
       _event_bus->subscribe<interface::CollectStart>(
           [this](const interface::CollectStart &) { on_collect_start(); }));
+  _device_rescan_gate = std::make_unique<core::DeviceRescanGate>(
+      _event_bus.get(), [this]() { return _state->is_working(); },
+      [this]() {
+        pxv_info("Hotplug: running deferred device rescan");
+        rescan_and_notify_arrival_();
+      });
   // NOTE: no subscription for GlitchFilterCompleted / SignalInvertCompleted /
   // *Cleared. The decode replay those events used to trigger is a state
   // transition, and per the Command/Notice split (AGENTS.md) it must be an
@@ -3934,32 +3940,9 @@ void SigSession::on_hotplug_event_(int event, void *device_handle) {
       return;
     }
     pxv_info("Hotplug: device arrived");
-    // Filter out unsupported USB devices (e.g. ESP32 CDC serial, keyboards).
-    // libusb hotplug fires for ANY USB attach/detach. sr_driver_scan reallocates
-    // sdi pointers on every call, so pointer comparison is unreliable — compare
-    // connection_id (USB port path) instead, which is stable across rescans.
-    auto &old_sdis = _state->device_agent().scanned_sdi();
-    std::set<std::string> old_conn_ids;
-    for (auto *sdi : old_sdis) {
-      const char *cid = sr_dev_inst_connid_get(sdi);
-      if (cid)
-        old_conn_ids.insert(cid);
-    }
-    refresh_device_list();
-    auto &new_sdis = _state->device_agent().scanned_sdi();
-    bool has_new_device = false;
-    for (auto *sdi : new_sdis) {
-      const char *cid = sr_dev_inst_connid_get(sdi);
-      if (cid && old_conn_ids.find(cid) == old_conn_ids.end()) {
-        has_new_device = true;
-        break;
-      }
-    }
-    if (has_new_device) {
-      _event_bus->broadcast_async<interface::UsbDeviceArrived>({});
-    } else {
-      pxv_info("Hotplug: device arrived but no new supported device found, ignoring");
-    }
+    if (defer_device_rescan_if_capturing())
+      return;
+    rescan_and_notify_arrival_();
   } else if (event == SR_HOTPLUG_DETACH) {
     pxv_info("Hotplug: device detached");
     // Identify whether the detached device is the currently-open one by
@@ -3968,7 +3951,8 @@ void SigSession::on_hotplug_event_(int event, void *device_handle) {
       // A different (non-current) device detached — refresh the device
       // list so the UI dropdown is up to date, but don't disturb the
       // current capture.
-      refresh_device_list();
+      if (!defer_device_rescan_if_capturing())
+        refresh_device_list();
       return;
     }
     // Current device gone.
@@ -3994,6 +3978,42 @@ void SigSession::on_hotplug_event_(int event, void *device_handle) {
       refresh_device_list();
       _event_bus->broadcast_async<interface::DeviceDetached>({});
     }
+  }
+}
+
+bool SigSession::defer_device_rescan_if_capturing() {
+  if (!_device_rescan_gate->defer_if_capturing())
+    return false;
+  pxv_info("Hotplug: capture in progress, device rescan deferred");
+  return true;
+}
+
+void SigSession::rescan_and_notify_arrival_() {
+  // Filter out unsupported USB devices (e.g. ESP32 CDC serial, keyboards).
+  // libusb hotplug fires for ANY USB attach/detach. sr_driver_scan reallocates
+  // sdi pointers on every call, so pointer comparison is unreliable — compare
+  // connection_id (USB port path) instead, which is stable across rescans.
+  auto &old_sdis = _state->device_agent().scanned_sdi();
+  std::set<std::string> old_conn_ids;
+  for (auto *sdi : old_sdis) {
+    const char *cid = sr_dev_inst_connid_get(sdi);
+    if (cid)
+      old_conn_ids.insert(cid);
+  }
+  refresh_device_list();
+  auto &new_sdis = _state->device_agent().scanned_sdi();
+  bool has_new_device = false;
+  for (auto *sdi : new_sdis) {
+    const char *cid = sr_dev_inst_connid_get(sdi);
+    if (cid && old_conn_ids.find(cid) == old_conn_ids.end()) {
+      has_new_device = true;
+      break;
+    }
+  }
+  if (has_new_device) {
+    _event_bus->broadcast_async<interface::UsbDeviceArrived>({});
+  } else {
+    pxv_info("Hotplug: no new supported device found, ignoring");
   }
 }
 

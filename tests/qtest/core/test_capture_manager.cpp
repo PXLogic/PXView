@@ -40,6 +40,8 @@
 
 #include "pv/base/log.h"          // pxv_log extern + assert redefinition
 #include "pv/core/capturemanager.h"
+#include "pv/core/devicerescangate.h"
+#include "pv/core/documentregistry.h"
 #include "pv/core/langresource.h"    // GUI l10n helper (stubbed below)
 #include "pv/ui/msgbox.h"          // GUI message box (stubbed below)
 
@@ -90,6 +92,14 @@ public:
     void post(std::function<void()> fn) override { ++post_count; _pending.push(std::move(fn)); }
     bool on_target_thread() const override { return true; }
     unsigned post_count = 0;
+    // Deliver everything queued so far, like one pass of the main event loop.
+    void run_all() {
+        while (!_pending.empty()) {
+            auto fn = std::move(_pending.front());
+            _pending.pop();
+            fn();
+        }
+    }
 private:
     std::queue<std::function<void()>> _pending;
 };
@@ -280,6 +290,20 @@ private:
         void rebuild() { cm = std::make_unique<CaptureManager>(&bus, &state, &state); }
     };
 
+    // Real EventBus + DocumentRegistry: captures start and end the way
+    // CaptureManager / SigSession do it, by acquiring / releasing the owner.
+    struct RescanHarness {
+        FakeDispatcher *loop = new FakeDispatcher; // owned by bus
+        EventBus bus{std::unique_ptr<IAsyncDispatcher>(loop)};
+        MockSessionState state;
+        pv::core::DocumentRegistry registry{&bus, &state, &state};
+        int scans = 0;
+        pv::core::DeviceRescanGate gate{&bus, [this] { return state.is_working(); },
+                                        [this] { ++scans; }};
+        void start() { registry.acquire_capture_owner(nullptr); }
+        void stop() { registry.release_capture_owner(); }
+    };
+
 private slots:
     void DefaultCollectModeIsSingle();
     void CollectModeRepeatRoundTrip();
@@ -297,6 +321,11 @@ private slots:
     void StartCaptureEarlyExitWithoutSignals();
     void StopCaptureEarlyExitWhenNotWorking();
     void DsoPacketCount();
+    void RescanNotDeferredWhenIdle();
+    void RescanDuringCaptureRunsOnceAfterwards();
+    void RescanWaitsForBackToBackCapture();
+    void RescanWaitsAcrossRepeatFrames();
+    void NoRescanWithoutRequest();
 };
 
 void TestCaptureManager::DefaultCollectModeIsSingle() {
@@ -460,6 +489,78 @@ void TestCaptureManager::DsoPacketCount() {
     h.cm->inc_dso_packet_count();
     h.cm->inc_dso_packet_count();
     QCOMPARE(h.cm->dso_packet_count(), 2ull);
+}
+
+// ---- DeviceRescanGate: USB hotplug must not scan during a capture ----
+
+void TestCaptureManager::RescanNotDeferredWhenIdle() {
+    RescanHarness h;
+    QVERIFY(!h.gate.defer_if_capturing()); // caller scans right away
+    h.start();
+    h.stop();
+    h.loop->run_all();
+    QCOMPARE(h.scans, 0); // nothing left pending
+}
+
+void TestCaptureManager::RescanDuringCaptureRunsOnceAfterwards() {
+    RescanHarness h;
+    h.start();
+    // One re-plugged device is several attach/detach events.
+    for (int i = 0; i < 4; ++i)
+        QVERIFY(h.gate.defer_if_capturing());
+    h.loop->run_all(); // delivers CaptureOwnerChanged from start()
+    QCOMPARE(h.scans, 0);
+
+    h.stop();
+    QCOMPARE(h.scans, 0); // not from inside the stop path
+    h.loop->run_all();
+    QCOMPARE(h.scans, 1);
+
+    // The request is consumed: the next capture does not scan again.
+    h.start();
+    h.stop();
+    h.loop->run_all();
+    QCOMPARE(h.scans, 1);
+}
+
+void TestCaptureManager::RescanWaitsForBackToBackCapture() {
+    RescanHarness h;
+    h.start();
+    QVERIFY(h.gate.defer_if_capturing());
+    // re_start(): the next capture runs before the stop event is delivered.
+    h.stop();
+    h.start();
+    h.loop->run_all();
+    QCOMPARE(h.scans, 0);
+
+    h.stop();
+    h.loop->run_all();
+    QCOMPARE(h.scans, 1);
+}
+
+void TestCaptureManager::RescanWaitsAcrossRepeatFrames() {
+    RescanHarness h;
+    h.start();
+    QVERIFY(h.gate.defer_if_capturing());
+    // Repeat mode re-acquires the owner for each frame without releasing it.
+    for (int frame = 0; frame < 3; ++frame) {
+        h.start();
+        h.loop->run_all();
+        QCOMPARE(h.scans, 0);
+    }
+    // Stop between frames: no libsigrok session is running, only the owner is
+    // released.
+    h.stop();
+    h.loop->run_all();
+    QCOMPARE(h.scans, 1);
+}
+
+void TestCaptureManager::NoRescanWithoutRequest() {
+    RescanHarness h;
+    h.start();
+    h.stop();
+    h.loop->run_all();
+    QCOMPARE(h.scans, 0);
 }
 
 QTEST_MAIN(TestCaptureManager)

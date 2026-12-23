@@ -58,6 +58,7 @@ namespace data { class AnalogSnapshot; class DsoSnapshot; class LogicSnapshot; }
 #include "pv/base/eventobject.h"
 #include "pv/interface/icallbacks.h"
 #include "pv/interface/events.h"
+#include "pv/core/devicerescangate.h"
 #include "pv/core/eventbus.h"
 #include "pv/core/capturemanager.h"
 #include "pv/core/captureengine.h"
@@ -430,6 +431,9 @@ public:
   // 强制重新扫描所有驱动（热插拔检测场景）。get_device_list 默认复用缓存，
   // 避免在设备已 dev_open 后重复 sr_driver_scan 导致 LIBUSB_ERROR_ACCESS。
 void refresh_device_list();
+  // Scanning opens every USB device and breaks a running capture. Returns true
+  // if a capture is running, in which case the rescan is postponed to its end.
+  bool defer_device_rescan_if_capturing();
 core::EventBus *get_event_bus() { return _event_bus.get(); }
 template <typename EventType> void broadcast(const EventType &ev) { _event_bus->broadcast(ev); }
 template <typename EventType> void broadcast_async(const EventType &ev) { _event_bus->broadcast_async(ev); }
@@ -664,6 +668,8 @@ std::vector<core::Subscription> _event_subscriptions;
 
   // --- SigSession-retained ownership ---
   std::unique_ptr<core::EventBus> _event_bus;
+  // Declared after _event_bus: it holds a subscription on it.
+  std::unique_ptr<core::DeviceRescanGate> _device_rescan_gate;
   DeviceEventObject _device_event;
   IDecoderPannel *_decoder_pannel;
   std::unique_ptr<core::FilterProcessor> _filter_processor;
@@ -718,6 +724,9 @@ std::vector<core::Subscription> _event_subscriptions;
   // underlying libusb_device has been freed (no dereference is performed).
   static void hotplug_cb_(int event, void *user_data, void *device_handle);
   void on_hotplug_event_(int event, void *device_handle);
+  // Refreshes the device list and broadcasts UsbDeviceArrived if a supported
+  // device appeared.
+  void rescan_and_notify_arrival_();
   std::unique_ptr<QTimer> reconnect_timer_;
   void start_reconnect_watchdog_();
   void on_reconnect_timeout_();
