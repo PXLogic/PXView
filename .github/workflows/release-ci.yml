@@ -1383,6 +1383,9 @@ jobs:
       #   · completed 但结论非 success                     → 再给 GRACE_MINUTES
       #     分钟宽限（「Re-run failed jobs」复用同一个 run id，新的尝试会覆盖
       #     conclusion，立刻失败会错过刚点的重跑），宽限内变绿即放行；
+      #     若观察到该 run 重新进入 queued/in_progress（重跑已开始），说明旧
+      #     conclusion 已作废：重置宽限计时，等这次重跑跑完再按新结论判定（避免
+      #     宽限到点时重跑其实还在进行中被误判失败）；
       #   · 总预算 MAX_WAIT_MINUTES 用尽仍未绿             → 失败，并把最后
       #     观测到的状态打出来（该失败就明确失败，不静默跳过 —— 静默跳过只会
       #     让人以为已经发过了）。
@@ -1442,12 +1445,6 @@ jobs:
                 fi
                 return 1
               fi
-              if [ -n "$grace_deadline" ] && [ "$now" -ge "$grace_deadline" ]; then
-                echo "ERROR: ${label} run ${run_id} 结论=${conclusion}，${GRACE_MINUTES} 分钟重跑宽限内仍未变绿。" >&2
-                echo "       查看：${url}" >&2
-                echo "       日志：gh run view ${run_id} --repo ${REPO} --log-failed" >&2
-                return 1
-              fi
 
               # 取该提交最新的那条 run（按 createdAt 排序取最后一条）：同一提交
               # 可能有多次 run（重跑 / 重复推送同一 SHA），旧的不能代表当前状态。
@@ -1470,8 +1467,19 @@ jobs:
                   return 0
                 fi
                 if [ "$status" != "completed" ]; then
-                  echo "[$(stamp)] ${label} run ${run_id}：${status}（剩余等待 ${left}s） ${url}"
+                  if [ -n "$grace_deadline" ]; then
+                    echo "[$(stamp)] ${label} run ${run_id}：${status} —— 重跑已开始，重置 ${GRACE_MINUTES} 分钟宽限（剩余等待 ${left}s） ${url}"
+                    grace_deadline=""
+                  else
+                    echo "[$(stamp)] ${label} run ${run_id}：${status}（剩余等待 ${left}s） ${url}"
+                  fi
                 else
+                  if [ -n "$grace_deadline" ] && [ "$now" -ge "$grace_deadline" ]; then
+                    echo "ERROR: ${label} run ${run_id} 结论=${conclusion}，${GRACE_MINUTES} 分钟重跑宽限内仍未变绿。" >&2
+                    echo "       查看：${url}" >&2
+                    echo "       日志：gh run view ${run_id} --repo ${REPO} --log-failed" >&2
+                    return 1
+                  fi
                   if [ -z "$grace_deadline" ]; then
                     grace_deadline=$(( now + GRACE_MINUTES * 60 ))
                     if [ "$grace_deadline" -gt "$DEADLINE" ]; then
