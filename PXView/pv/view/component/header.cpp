@@ -639,9 +639,8 @@ void Header::mouseReleaseEvent(QMouseEvent *event) {
     }
   }
 
-  // Commit exactly the order shown by the group-aware preview. Re-sorting the
-  // animated Y coordinates here would lose group gaps and disagree with the
-  // hard-block semantics used during the drag.
+  // Commit exactly the order shown by the preview. Re-sorting the animated Y
+  // coordinates here would lose group gaps and disagree with the preview.
   if (_moveFlag && _view.is_logic_rendering_mode())
     _view.commit_trace_drag_order();
 

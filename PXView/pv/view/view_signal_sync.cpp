@@ -1240,7 +1240,6 @@ bool ViewSignalSync::begin_trace_drag(Trace *dragged) {
       layout_group_ids[trace] = group.group_id;
   }
 
-  int unique_id = -1;
   int content_top = INT_MAX;
   bool dragged_visible = false;
   _drag_snapshot.rows.reserve(traces.size());
@@ -1253,7 +1252,6 @@ bool ViewSignalSync::begin_trace_drag(Trace *dragged) {
     row.group_id = layout_group_it != layout_group_ids.end()
                        ? layout_group_it->second
                        : -1;
-    row.block_id = unique_id--;
     row.visible = trace->rows_size() != 0 &&
                   (trace->as_dso() ||
                    (trace->visible() && trace->enabled())) &&

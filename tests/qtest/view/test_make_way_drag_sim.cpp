@@ -7,7 +7,7 @@
 //
 // 与 test_v_offset_animation 的区别：那个测 Trace 双层 y 坐标原语；本文件测
 // make_way::layout_snapshot 的**几何语义**（分组间距、真实高度、隐藏行、
-// 硬块整组搬移），外加跨帧仿真。
+// 单行独立排序），外加跨帧仿真。
 
 #include <QtTest/QtTest>
 
@@ -31,9 +31,9 @@ const int kPitch = kH + 2 * kMargin;
 /**
  * 造 n 个等高未分组行，中心依次落在 kTop+h/2, +kPitch, …，返回快照。
  *
- * 生产语义（begin_trace_drag）：未分组行的 group_id 一律是 -1（同值），
- * 只有 block_id 才拿互异的负数 id；item id 从 1 起 —— 0 会被
- * DragSnapshot::valid() 的 Item{} 哨兵当成"未设置"。
+ * 生产语义（begin_trace_drag）：未分组行的 group_id 一律是 -1（同值）；
+ * item id 从 1 起 —— 0 会被 DragSnapshot::valid() 的 Item{} 哨兵当成
+ * "未设置"。
  */
 DragSnapshot<int> make_snapshot(int n, int dragged_index) {
   DragSnapshot<int> snapshot;
@@ -43,7 +43,6 @@ DragSnapshot<int> make_snapshot(int n, int dragged_index) {
     row.center = kTop + kH / 2 + i * kPitch;
     row.height = kH;
     row.group_id = -1; // 未分组：共享 -1，不触发组间距
-    row.block_id = -1 - i; // 未分组：每行独立成块
     row.visible = true;
     snapshot.rows.push_back(row);
   }
@@ -134,9 +133,9 @@ private slots:
   void VariableHeightRowsPreserveGroupGap() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 27, 40, 0, 0, true},
-        DragRow<int>{2, 101, 80, 0, 0, true},
-        DragRow<int>{3, 185, 30, 1, 1, true},
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, 101, 80, 0, true},
+        DragRow<int>{3, 185, 30, 1, true},
     };
     snapshot.dragged = 1;
     snapshot.dragged_start_center = 27;
@@ -156,12 +155,12 @@ private slots:
     QCOMPARE(layout.targets[1].second, 185);
   }
 
-  void CrossingBoundaryMovesWholeGroup() {
+  void CrossingBoundaryMovesOnlyDraggedRow() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 27, 40, 0, 0, true},
-        DragRow<int>{2, 101, 80, 0, 0, true},
-        DragRow<int>{3, 185, 30, 1, 1, true},
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, 101, 80, 0, true},
+        DragRow<int>{3, 185, 30, 1, true},
     };
     snapshot.dragged = 1;
     snapshot.dragged_start_center = 27;
@@ -171,23 +170,23 @@ private slots:
 
     const auto layout = pv::view::make_way::layout_snapshot(snapshot, 250);
     QCOMPARE(layout.order.size(), std::size_t(3));
-    // 整块搬移 + 被拖行（组头顶行）骑到运动前缘（向下 → 组尾）。
-    QCOMPARE(layout.order[0], 3);
-    QCOMPARE(layout.order[1], 2);
+    // 只移动被拖行：其余行保持原序并依次前移让位。
+    QCOMPARE(layout.order[0], 2);
+    QCOMPARE(layout.order[1], 3);
     QCOMPARE(layout.order[2], 1);
     QCOMPARE(layout.targets.size(), std::size_t(2));
-    QCOMPARE(layout.targets[0].first, 3);
-    QCOMPARE(layout.targets[0].second, 22);
-    QCOMPARE(layout.targets[1].first, 2);
-    QCOMPARE(layout.targets[1].second, 106);
+    QCOMPARE(layout.targets[0].first, 2);
+    QCOMPARE(layout.targets[0].second, 47);
+    QCOMPARE(layout.targets[1].first, 3);
+    QCOMPARE(layout.targets[1].second, 131);
   }
 
   void UngroupedRowsDoNotGainGroupGap() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 27, 40, -1, -1, true},
-        DragRow<int>{2, 81, 40, -2, -2, true},
-        DragRow<int>{3, 135, 40, -3, -3, true},
+        DragRow<int>{1, 27, 40, -1, true},
+        DragRow<int>{2, 81, 40, -2, true},
+        DragRow<int>{3, 135, 40, -3, true},
     };
     snapshot.dragged = 2;
     snapshot.dragged_start_center = 81;
@@ -210,9 +209,9 @@ private slots:
   void SingleGroupAllowsEdgeOvershoot() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 27, 40, 0, 0, true},
-        DragRow<int>{2, 81, 40, 0, 0, true},
-        DragRow<int>{3, 135, 40, 0, 0, true},
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, 81, 40, 0, true},
+        DragRow<int>{3, 135, 40, 0, true},
     };
     snapshot.dragged = 3;
     snapshot.dragged_start_center = 135;
@@ -230,9 +229,9 @@ private slots:
   void HiddenRowsRemainInCommittedPermutation() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 27, 40, 0, 0, true},
-        DragRow<int>{2, INT_MAX, 40, 0, 0, false},
-        DragRow<int>{3, 81, 40, 0, 0, true},
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, INT_MAX, 40, 0, false},
+        DragRow<int>{3, 81, 40, 0, true},
     };
     snapshot.dragged = 3;
     snapshot.dragged_start_center = 81;
@@ -250,12 +249,12 @@ private slots:
     QCOMPARE(layout.targets[0].second, 81);
   }
 
-  void MovingGroupUpwardPreservesItsMembers() {
+  void MovingBottomRowUpward() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 27, 40, 0, 0, true},
-        DragRow<int>{2, 81, 40, 0, 0, true},
-        DragRow<int>{3, 150, 40, 1, 1, true},
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, 81, 40, 0, true},
+        DragRow<int>{3, 150, 40, 1, true},
     };
     snapshot.dragged = 3;
     snapshot.dragged_start_center = 150;
@@ -273,9 +272,9 @@ private slots:
   void NonContiguousGroupIdsAreNotSilentlyMerged() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 27, 40, 0, 0, true},
-        DragRow<int>{2, 81, 40, 1, 1, true},
-        DragRow<int>{3, 135, 40, 0, 0, true},
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, 81, 40, 1, true},
+        DragRow<int>{3, 135, 40, 0, true},
     };
     snapshot.dragged = 2;
     snapshot.dragged_start_center = 81;
@@ -291,92 +290,16 @@ private slots:
   }
 
   /**
-   * 回归：整块搬移的触发点必须跟随**被拖行**的中心，而不是块的几何中心。
-   * 旧实现 moving_center = block.center() + delta，拖住多行块的边缘行时偏差
-   * 达半个块高 —— 整组迟迟不跟手，越过阈值后突然跳位，下方所有组同时向上
-   * 补齐空档（"拖到组顶以上一段距离引发连锁错乱"）。
-   *
-   * 几何（生产公式）：组 A={1,2}，组 B={3}，组间距 15：
-   *   row1 c27, row2 c81（块 A: top 7, bottom 101, center 54）
-   *   row3 c150（块 B: top 130, bottom 170, center 150）
+   * 回归：落位触发点必须跟随**被拖行**的中心，而不是任何块几何中心。
+   * 几何：组 A={1,2}，组 B={3}，组间距 15：
+   *   row1 c27, row2 c81, row3 c150
    */
-  void WholeBlockTriggerFollowsHandNotBlockCentroid() {
+  void DraggedRowTriggerFollowsHand() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 27, 40, 0, 0, true},
-        DragRow<int>{2, 81, 40, 0, 0, true},
-        DragRow<int>{3, 150, 40, 1, 1, true},
-    };
-    snapshot.dragged = 1; // 拖住组 A 的**顶行**：块中心偏差最大的位置
-    snapshot.dragged_start_center = 27;
-    snapshot.content_top = 7;
-    snapshot.margin = 7;
-    snapshot.group_gap = 15;
-
-    // 手在组 B 中心(150)之下、块 A 之外（已越过块 A 底部 101）：块未落位，
-    // 但被拖行已骑到组尾（运动前缘）。旧实现在这里既不落位也不重排。
-    for (int hand = 110; hand <= 149; hand++) {
-      const auto layout = pv::view::make_way::layout_snapshot(snapshot, hand);
-      QCOMPARE(layout.order[0], 2);
-      QCOMPARE(layout.order[1], 1);
-      QCOMPARE(layout.order[2], 3);
-    }
-    // 手越过组 B 中心：整组搬移，B 让到顶上，被拖行仍在组尾。
-    const auto moved = pv::view::make_way::layout_snapshot(snapshot, 150);
-    QCOMPARE(moved.order[0], 3);
-    QCOMPARE(moved.order[1], 2);
-    QCOMPARE(moved.order[2], 1);
-  }
-
-  /** 对称场景：拖住组 A 的**底行**向上，触发点同样必须跟手而不是跟块中心。 */
-  void WholeBlockUpwardTriggerFollowsHand() {
-    DragSnapshot<int> snapshot;
-    // 视觉顺序：组 Z={1}，组 A={2,3}，组 B={4}
-    //   row1 c27（块 Z center 27），row2 c96, row3 c150
-    //   （块 A: top 76, bottom 170, center 123），row4 c205
-    snapshot.rows = {
-        DragRow<int>{1, 27, 40, 1, 1, true},
-        DragRow<int>{2, 96, 40, 0, 0, true},
-        DragRow<int>{3, 150, 40, 0, 0, true},
-        DragRow<int>{4, 205, 40, 2, 2, true},
-    };
-    snapshot.dragged = 3; // 拖住组 A 的**底行**
-    snapshot.dragged_start_center = 150;
-    snapshot.content_top = 7;
-    snapshot.margin = 7;
-    snapshot.group_gap = 15;
-
-    // 手已到块 A 顶部(76)之上但未过组 Z 中心(27)：块未落位，但被拖行（组底
-    // 行）已骑到组头（向上 → 运动前缘）。
-    for (int hand = 30; hand <= 75; hand++) {
-      const auto layout = pv::view::make_way::layout_snapshot(snapshot, hand);
-      QCOMPARE(layout.order[0], 1);
-      QCOMPARE(layout.order[1], 3);
-      QCOMPARE(layout.order[2], 2);
-      QCOMPARE(layout.order[3], 4);
-    }
-    // 手越过组 Z 中心：整组 A 搬到 Z 上面，被拖行仍在组头。
-    const auto moved = pv::view::make_way::layout_snapshot(snapshot, 20);
-    QCOMPARE(moved.order[0], 3);
-    QCOMPARE(moved.order[1], 2);
-    QCOMPARE(moved.order[2], 1);
-    QCOMPARE(moved.order[3], 4);
-  }
-
-  /**
-   * 用户场景回归：组 A={1,2,3,4,5}，组 B={6}（"12345--6"）。把 1 向下拖过 6，
-   * 结果必须是 "6-23451"（6 到顶、2/3/4/5 保序、1 落到组尾），而不是
-   * "6-12345"（1 回到组内原位）。
-   */
-  void CrossingGroupBoundaryRidesDraggedRowToGroupTail() {
-    DragSnapshot<int> snapshot;
-    snapshot.rows = {
-        DragRow<int>{1, 27, 40, 0, 0, true},
-        DragRow<int>{2, 81, 40, 0, 0, true},
-        DragRow<int>{3, 135, 40, 0, 0, true},
-        DragRow<int>{4, 189, 40, 0, 0, true},
-        DragRow<int>{5, 243, 40, 0, 0, true},
-        DragRow<int>{6, 312, 40, 1, 1, true},
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, 81, 40, 0, true},
+        DragRow<int>{3, 150, 40, 1, true},
     };
     snapshot.dragged = 1;
     snapshot.dragged_start_center = 27;
@@ -384,20 +307,87 @@ private slots:
     snapshot.margin = 7;
     snapshot.group_gap = 15;
 
-    // 手越过组 B 中心(312)：整组 A 搬到 B 之后，1 骑到组尾 → "6-23451"。
-    const auto crossed = pv::view::make_way::layout_snapshot(snapshot, 320);
-    QCOMPARE(crossed.order[0], 6);
-    QCOMPARE(crossed.order[1], 2);
-    QCOMPARE(crossed.order[2], 3);
-    QCOMPARE(crossed.order[3], 4);
-    QCOMPARE(crossed.order[4], 5);
-    QCOMPARE(crossed.order[5], 1);
-    // 6 让位到最顶端。
-    for (const auto &t : crossed.targets)
-      if (t.first == 6)
-        QCOMPARE(t.second, 27);
+    // 手在 row2 中心之下、row3 中心之上：只交换 1 与 2。
+    for (int hand = 110; hand <= 149; hand++) {
+      const auto layout = pv::view::make_way::layout_snapshot(snapshot, hand);
+      QCOMPARE(layout.order[0], 2);
+      QCOMPARE(layout.order[1], 1);
+      QCOMPARE(layout.order[2], 3);
+    }
+    // 手越过 row3 中心：1 落到末尾，2/3 依次前移。
+    const auto moved = pv::view::make_way::layout_snapshot(snapshot, 150);
+    QCOMPARE(moved.order[0], 2);
+    QCOMPARE(moved.order[1], 3);
+    QCOMPARE(moved.order[2], 1);
+  }
 
-    // 手在组 A 之下、组 B 中心之上（组间空隙）：块未落位，但 1 已在组尾。
+  /** 对称场景：拖住底行向上，交换时机同样由被拖行中心与手的位置决定。 */
+  void DraggedRowUpwardTriggerFollowsHand() {
+    DragSnapshot<int> snapshot;
+    snapshot.rows = {
+        DragRow<int>{1, 27, 40, 1, true},
+        DragRow<int>{2, 96, 40, 0, true},
+        DragRow<int>{3, 150, 40, 0, true},
+        DragRow<int>{4, 205, 40, 2, true},
+    };
+    snapshot.dragged = 3;
+    snapshot.dragged_start_center = 150;
+    snapshot.content_top = 7;
+    snapshot.margin = 7;
+    snapshot.group_gap = 15;
+
+    // 手越过 row2 中心(96)之前：3 只越过 2，排在 1 与 2 之间。
+    for (int hand = 30; hand <= 75; hand++) {
+      const auto layout = pv::view::make_way::layout_snapshot(snapshot, hand);
+      QCOMPARE(layout.order[0], 1);
+      QCOMPARE(layout.order[1], 3);
+      QCOMPARE(layout.order[2], 2);
+      QCOMPARE(layout.order[3], 4);
+    }
+    // 手越过 row1 中心(27)之前：3 落到最前，其余保持原序。
+    const auto moved = pv::view::make_way::layout_snapshot(snapshot, 20);
+    QCOMPARE(moved.order[0], 3);
+    QCOMPARE(moved.order[1], 1);
+    QCOMPARE(moved.order[2], 2);
+    QCOMPARE(moved.order[3], 4);
+  }
+
+  /**
+   * 跨组场景：组 A={1,2,3,4,5}，组 B={6}（"12345--6"）。把 1 向下拖过 6，
+   * 结果必须是 "23456--1"：只有 1 移动，其余行保序让位，6 仍紧随 5。
+   */
+  void CrossingGroupBoundaryMovesOnlyDraggedRow() {
+    DragSnapshot<int> snapshot;
+    snapshot.rows = {
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, 81, 40, 0, true},
+        DragRow<int>{3, 135, 40, 0, true},
+        DragRow<int>{4, 189, 40, 0, true},
+        DragRow<int>{5, 243, 40, 0, true},
+        DragRow<int>{6, 312, 40, 1, true},
+    };
+    snapshot.dragged = 1;
+    snapshot.dragged_start_center = 27;
+    snapshot.content_top = 7;
+    snapshot.margin = 7;
+    snapshot.group_gap = 15;
+
+    // 手越过 row6 中心(312)：1 落到末尾，其余依次前移。
+    const auto crossed = pv::view::make_way::layout_snapshot(snapshot, 320);
+    QCOMPARE(crossed.order[0], 2);
+    QCOMPARE(crossed.order[1], 3);
+    QCOMPARE(crossed.order[2], 4);
+    QCOMPARE(crossed.order[3], 5);
+    QCOMPARE(crossed.order[4], 6);
+    QCOMPARE(crossed.order[5], 1);
+    for (const auto &t : crossed.targets) {
+      if (t.first == 2)
+        QCOMPARE(t.second, 27);
+      if (t.first == 6)
+        QCOMPARE(t.second, 258);
+    }
+
+    // 手在组 A 之下、组 B 中心之上（组间空隙）：1 已到 5 之后、6 之前。
     const auto gap = pv::view::make_way::layout_snapshot(snapshot, 280);
     QCOMPARE(gap.order[0], 2);
     QCOMPARE(gap.order[4], 1);
@@ -415,9 +405,9 @@ private slots:
   void OddHeightRowsMatchProductionRounding() {
     DragSnapshot<int> snapshot;
     snapshot.rows = {
-        DragRow<int>{1, 35, 41, -1, -1, true},   // 顶 14，中心 14+21
-        DragRow<int>{2, 89, 40, -1, -2, true},   // 顶 69，中心 69+20
-        DragRow<int>{3, 144, 41, -1, -3, true},  // 顶 123，中心 123+21
+        DragRow<int>{1, 35, 41, -1, true},   // 顶 14，中心 14+21
+        DragRow<int>{2, 89, 40, -1, true},   // 顶 69，中心 69+20
+        DragRow<int>{3, 144, 41, -1, true},  // 顶 123，中心 123+21
     };
     snapshot.dragged = 3;
     snapshot.dragged_start_center = 144;
@@ -438,13 +428,13 @@ private slots:
     }
   }
 
-  void VisualGroupDoesNotForceOrdinaryRowsToMoveTogether() {    DragSnapshot<int> snapshot;
+  void VisualGroupDoesNotForceOrdinaryRowsToMoveTogether() {
+    DragSnapshot<int> snapshot;
     snapshot.rows = {
-        // Same visual group, but unique block ids: ordinary rows stay
-        // independently draggable.
-        DragRow<int>{1, 27, 40, 0, -1, true},
-        DragRow<int>{2, 81, 40, 0, -2, true},
-        DragRow<int>{3, 150, 40, 1, 1, true},
+        // Same visual group: ordinary rows stay independently draggable.
+        DragRow<int>{1, 27, 40, 0, true},
+        DragRow<int>{2, 81, 40, 0, true},
+        DragRow<int>{3, 150, 40, 1, true},
     };
     snapshot.dragged = 1;
     snapshot.dragged_start_center = 27;
