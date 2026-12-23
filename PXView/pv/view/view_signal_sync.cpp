@@ -83,6 +83,24 @@ namespace view {
 
 ViewSignalSync::ViewSignalSync(View *view) : _view(view) {}
 
+namespace {
+// 解码轨道绑定的逻辑通道编号集合（probe 绑定值即逻辑通道 index）。
+std::set<int> decoder_bound_logic_indices(Trace *t) {
+  std::set<int> bound;
+  auto *dt = t ? t->as_decode() : nullptr;
+  if (!dt)
+    return bound;
+  if (auto stack = dt->decoder()) {
+    for (auto &up : stack->stack()) {
+      auto decoder = up.get();
+      for (auto probe : decoder->binded_probe_list())
+        bound.insert(decoder->binded_probe_index(probe));
+    }
+  }
+  return bound;
+}
+} // namespace
+
 ViewSignalSync::~ViewSignalSync() {
   // unique_ptr containers auto-delete all Signal elements.
 }
@@ -129,33 +147,96 @@ void ViewSignalSync::compute_signal_groups() {
 
   int group_id = 0;
 
-  // 每条解码行独立成组：解码轨道不再与绑定逻辑通道合并成硬块，顺序只由
-  // view_index 决定，可以自由拖到任意位置（包括列表顶部）。
-  for (auto dt : decode_traces) {
-    SignalGroup group;
-    group.group_id = group_id++;
-    group.traces.push_back(dt);
-    _signal_groups.push_back(group);
-  }
+  // 分组规则（仅用于卡片/组间距，不限制拖动）：
+  // 1. 逻辑通道按 view_index 连续段分组；
+  // 2. 解码行若与某个组在 view_index 上恰好相邻、且该组包含它绑定的逻辑
+  //    通道，就并入该组（默认锚定到绑定通道之后时自动归类；相邻的多个解码
+  //    行可连续并入同一组）；
+  // 3. 否则解码行独立成组（例如被拖到列表顶部之后）。
+  struct GroupSpan {
+    size_t group_index;
+    int min_view;
+    int max_view;
+    std::set<int> linked_logic; // 组内逻辑通道编号 + 已并入解码行的绑定编号
+  };
+  std::vector<GroupSpan> spans;
 
-  // 逻辑通道按 view_index 连续段分组（跳过 disabled 通道的占位不破坏连续
-  // 判定）；解码行插在中间时自然把逻辑通道分为前后两组，满足不变量 2。
   if (!logic_traces.empty()) {
     SignalGroup group;
     group.group_id = group_id++;
     group.traces.push_back(logic_traces[0]);
+    auto push_span = [&](const SignalGroup &g) {
+      size_t gi = _signal_groups.size();
+      _signal_groups.push_back(g);
+      GroupSpan span;
+      span.group_index = gi;
+      span.min_view = g.traces.front()->get_view_index();
+      span.max_view = g.traces.back()->get_view_index();
+      for (auto *t : g.traces)
+        if (t->get_type() == SR_CHANNEL_LOGIC)
+          span.linked_logic.insert(t->get_index());
+      spans.push_back(span);
+    };
     for (size_t i = 1; i < logic_traces.size(); i++) {
       if (logic_traces[i]->get_view_index() ==
           logic_traces[i - 1]->get_view_index() + 1) {
         group.traces.push_back(logic_traces[i]);
       } else {
-        _signal_groups.push_back(group);
+        push_span(group);
         group = SignalGroup();
         group.group_id = group_id++;
         group.traces.push_back(logic_traces[i]);
       }
     }
-    _signal_groups.push_back(group);
+    push_span(group);
+  }
+
+  for (auto dt : decode_traces) {
+    const int dv = dt->get_view_index();
+    const std::set<int> bound = decoder_bound_logic_indices(dt);
+
+    // 优先向前找紧邻的组（解码行紧跟绑定通道之后 = 默认锚定位置），
+    // 其次向后找紧邻的组（解码行被拖到绑定通道所在组正上方）。
+    GroupSpan *target = nullptr;
+    for (auto &span : spans) {
+      if (span.max_view == dv - 1 && !bound.empty() &&
+          std::any_of(bound.begin(), bound.end(), [&span](int idx) {
+            return span.linked_logic.count(idx) != 0;
+          })) {
+        target = &span;
+        break;
+      }
+    }
+    if (!target) {
+      for (auto &span : spans) {
+        if (span.min_view == dv + 1 && !bound.empty() &&
+            std::any_of(bound.begin(), bound.end(), [&span](int idx) {
+              return span.linked_logic.count(idx) != 0;
+            })) {
+          target = &span;
+          break;
+        }
+      }
+    }
+
+    if (target) {
+      _signal_groups[target->group_index].traces.push_back(dt);
+      target->min_view = std::min(target->min_view, dv);
+      target->max_view = std::max(target->max_view, dv);
+      target->linked_logic.insert(bound.begin(), bound.end());
+    } else {
+      SignalGroup group;
+      group.group_id = group_id++;
+      group.traces.push_back(dt);
+      size_t gi = _signal_groups.size();
+      _signal_groups.push_back(group);
+      GroupSpan span;
+      span.group_index = gi;
+      span.min_view = dv;
+      span.max_view = dv;
+      span.linked_logic = bound;
+      spans.push_back(span);
+    }
   }
 
   for (auto &group : _signal_groups) {
@@ -180,8 +261,10 @@ void ViewSignalSync::normalize_view_indices() {
   //
   // 排序规则 (按优先级):
   // 1. 有用户或配置 view_index (≥0) 的轨道按 view_index 排列；
-  // 2. 无顺序的轨道（含解码轨道）按类型 + channel index 初始化，一律排在后面；
-  //    解码轨道不按绑定通道强制锚定，顺序完全由显式 view_index 决定；
+  // 2. 无顺序的新轨道按类型 + channel index 初始化，排在后面；
+  //    其中新添加的解码行（view_index == -1）默认锚定到其绑定逻辑通道的
+  //    最后一条之后并归入同组，便于立刻对照；一旦用户拖动或配置恢复赋予
+  //    显式 view_index，默认锚定不再生效，解码行可独立排序到任意位置；
   // 3. 压缩成 0, 1, 2, ... 连续序列。
   // ====================================================================
 
@@ -209,13 +292,17 @@ void ViewSignalSync::normalize_view_indices() {
   unset_order.reserve(all_traces.size());
 
   // 解码轨道与普通通道同源：view_index 即顺序真相。显式值（.pxc hint / tab
-  // 文档布局 / 用户拖动 commit）原样保留，-1 视为无顺序、按类型排到末尾。
-  // 不再按绑定通道做默认锚定：解码行可以独立于绑定通道排序。
+  // 文档布局 / 用户拖动 commit）原样保留；-1 只可能是刚添加、尚未排序的新
+  // 轨道，其中的解码行先按类型排到末尾，随后默认锚定到其绑定通道之后。
+  std::set<Trace *> default_decodes;
   for (auto t : all_traces) {
     if (t->get_view_index() >= 0)
       explicit_order.push_back(t);
-    else
+    else {
       unset_order.push_back(t);
+      if (t->get_type() == SR_CHANNEL_DECODER)
+        default_decodes.insert(t);
+    }
   }
 
   // 排序显式通道: 按 view_index, 冲突时按类型优先级 + index
@@ -249,6 +336,54 @@ void ViewSignalSync::normalize_view_indices() {
     sorted.push_back(t);
   for (auto t : unset_order)
     sorted.push_back(t);
+
+  // 默认锚定只作用于“刚添加、尚无 view_index”的解码行：放到绑定逻辑通道中
+  // 在 sorted 里最靠后的那条之后（与 compute_signal_groups 的相邻归类一致）。
+  // 显式 view_index 的解码行完全不经过这里，因此拖动/保存的顺序不会被改写。
+  if (_view->is_logic_rendering_mode() && !default_decodes.empty()) {
+    std::map<int, size_t> logic_pos;
+    for (size_t i = 0; i < sorted.size(); i++)
+      if (sorted[i]->get_type() == SR_CHANNEL_LOGIC)
+        logic_pos[sorted[i]->get_index()] = i;
+
+    std::map<Trace *, std::vector<Trace *>> decodes_by_anchor;
+    std::vector<Trace *> unanchored_decodes;
+    for (auto t : sorted) {
+      if (default_decodes.find(t) == default_decodes.end())
+        continue;
+      std::set<int> bound = decoder_bound_logic_indices(t);
+      Trace *anchor = nullptr;
+      size_t anchor_pos = 0;
+      bool found = false;
+      for (int idx : bound) {
+        auto it = logic_pos.find(idx);
+        if (it != logic_pos.end() && (!found || it->second > anchor_pos)) {
+          found = true;
+          anchor = sorted[it->second];
+          anchor_pos = it->second;
+        }
+      }
+      if (found && anchor)
+        decodes_by_anchor[anchor].push_back(t);
+      else
+        unanchored_decodes.push_back(t);
+    }
+
+    std::vector<Trace *> reordered;
+    reordered.reserve(sorted.size());
+    for (auto t : sorted) {
+      if (default_decodes.find(t) != default_decodes.end())
+        continue;
+      reordered.push_back(t);
+      auto it = decodes_by_anchor.find(t);
+      if (it != decodes_by_anchor.end())
+        for (auto d : it->second)
+          reordered.push_back(d);
+    }
+    for (auto d : unanchored_decodes)
+      reordered.push_back(d);
+    sorted.swap(reordered);
+  }
 
   // 统一赋值 0, 1, 2, ... 连续序列
   int idx = 0;
