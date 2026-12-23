@@ -78,6 +78,7 @@ class TestSignalLayoutModel : public QObject {
 private slots:
   void NormalizeAssignsOrderAndStoresInModel();
   void DefaultDecoderAnchorsToLastBoundLogicChannel();
+  void NewDecoderOrdinalNotHijackedByExistingDecoderPosition();
   void AnchorDisabledFallsBackToTypeOrder();
   void ExplicitOrderAuthoritativeAcrossNormalizes();
   void MissingKeysSeedFromMirrorOnce();
@@ -139,6 +140,66 @@ void TestSignalLayoutModel::DefaultDecoderAnchorsToLastBoundLogicChannel() {
   QCOMPARE(e2[1].view_index, 1);
   QCOMPARE(e2[2].channel_index, 1);
   QCOMPARE(e2[3].channel_index, 2);
+}
+
+void TestSignalLayoutModel::NewDecoderOrdinalNotHijackedByExistingDecoderPosition() {
+  // #25 回归（添加解码器仍不聚拢）：
+  // 已有解码行 ordinal 0 被用户/锚定放在 CH1 之后；新加解码行 ordinal 1
+  // 绑定 {0, 3}，它的首个绑定逻辑通道与既有解码行相同（CH0）。布局模型的
+  // 解码器键是稳定 ordinal（文档 decoder stacks 位置），ordinal 1 是新键 →
+  // 必须按自己的绑定锚到 CH3 之后，不能被 ordinal 0 的显式位置拉过去。
+  //
+  // View 层若误用 Trace::get_index() 当键（弹窗 commit_probes() 会把解码行的
+  // _index_list 改成绑定通道号列表，get_index() 变成首个绑定通道 0），就会
+  // 命中 ordinal 0 的既有条目并被当成“显式顺序”，新解码行落在旧解码行旁边
+  // 而不是 CH3 之后。此用例锁死模型侧“按 ordinal 识别、新键才锚定”的语义。
+  SignalLayoutModel model;
+  std::vector<SignalOrderEntry> first = {
+      logic_entry(0), logic_entry(1), logic_entry(2), logic_entry(3),
+      decoder_entry(0, -1, {0, 1})};
+  model.normalize(first, true);
+  QCOMPARE(order_ids(first), (std::vector<int>{0, 1, 0, 2, 3}));
+  QCOMPARE(first[2].view_index, 2); // 既有解码行 ordinal 0 在 CH1 之后
+
+  std::vector<SignalOrderEntry> with_new = {
+      logic_entry(0, 0), logic_entry(1, 1), decoder_entry(0, 2, {0, 1}),
+      logic_entry(2, 3), logic_entry(3, 4), decoder_entry(1, -1, {0, 3})};
+  model.normalize(with_new, true);
+
+  // 新解码行 ordinal 1 紧跟在 CH3 之后（view 5），而不是 ordinal 0 的 2。
+  QCOMPARE(with_new.size(), std::size_t(6));
+  QCOMPARE(with_new[5].kind, SignalKind::Decoder);
+  QCOMPARE(with_new[5].channel_index, 1);
+  QCOMPARE(with_new[5].view_index, 5);
+  // 既有解码行位置不变。
+  QCOMPARE(with_new[2].kind, SignalKind::Decoder);
+  QCOMPARE(with_new[2].channel_index, 0);
+  QCOMPARE(with_new[2].view_index, 2);
+
+  DecoderLayoutState d0, d1;
+  QVERIFY(model.decoder_state(0, &d0));
+  QVERIFY(model.decoder_state(1, &d1));
+  QCOMPARE(d0.view_index, 2);
+  QCOMPARE(d1.view_index, 5);
+
+  // 与分组算法配套：新解码行并入 CH2..CH3 所在组（共享绑定的 CH3），
+  // 两个绑定 {0,3} 的解码行各自贴在自己的锚点旁。
+  auto groups = compute_signal_group_members(with_new);
+  bool found_dec1_with_ch3 = false;
+  for (const auto &g : groups) {
+    bool has_dec1 = false, has_ch3 = false;
+    for (int idx : g) {
+      if (with_new[idx].kind == SignalKind::Decoder &&
+          with_new[idx].channel_index == 1)
+        has_dec1 = true;
+      if (with_new[idx].kind == SignalKind::Logic &&
+          with_new[idx].channel_index == 3)
+        has_ch3 = true;
+    }
+    if (has_dec1 && has_ch3)
+      found_dec1_with_ch3 = true;
+  }
+  QVERIFY(found_dec1_with_ch3);
 }
 
 void TestSignalLayoutModel::AnchorDisabledFallsBackToTypeOrder() {

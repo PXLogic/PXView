@@ -101,6 +101,32 @@ pv::data::SessionDocument *document_of(View *view) {
   return nullptr;
 }
 
+// 解码行的稳定身份 = 它在所属文档 decoder stack 列表中的位置序号 —— 这也是
+// 布局模型 _decoders 与 decoder_layout 持久化的键（见 SigSession::remove_decoder
+// 的 decoder_layout_remove_at 约定）。
+//
+// 绝不能用 Trace::get_index() 给解码行当键：对 DecodeTrace 它返回
+// _index_list.front()，而选项对话框 commit_probes() 会把 _index_list 改成
+// “绑定到的逻辑通道号列表”（如 {0,3} → get_index()==0）。于是新加/改绑的
+// 解码行键 = 首个绑定通道号，与既有解码行（或自己的旧键）撞键：模型里
+// _decoders[0] 已有显式 view_index 时，normalize() 会把它当“用户显式顺序”，
+// 跳过默认锚定，直接落在旧解码行旁边（#25 添加解码器不聚拢的根因）。
+// 文档不可用（单测/早期启动）时退回创建时记录的 ordinal。
+int decoder_ordinal_of(View *view, Trace *t) {
+  auto *dt = t ? t->as_decode() : nullptr;
+  if (!dt)
+    return t ? t->get_index() : 0;
+  if (auto *doc = document_of(view)) {
+    auto &stacks = doc->get_decoder_stacks();
+    auto stack = dt->decoder();
+    for (size_t i = 0; i < stacks.size(); ++i) {
+      if (stacks[i].get() == stack.get())
+        return static_cast<int>(i);
+    }
+  }
+  return dt->decoder_ordinal();
+}
+
 // 解码轨道绑定的逻辑通道编号集合（probe 绑定值即逻辑通道 index）。
 std::set<int> decoder_bound_logic_indices(Trace *t) {
   std::set<int> bound;
@@ -157,7 +183,9 @@ void ViewSignalSync::compute_signal_groups() {
       continue;
     SignalOrderEntry e;
     e.kind = signal_kind_of(t);
-    e.channel_index = t->get_index();
+    e.channel_index = (e.kind == SignalKind::Decoder)
+                          ? decoder_ordinal_of(_view, t)
+                          : t->get_index();
     e.view_index = t->get_view_index();
     if (is_enabled_decoder)
       e.bound_logic = decoder_bound_logic_indices(t);
@@ -221,7 +249,9 @@ void ViewSignalSync::normalize_view_indices() {
     Trace *t = all_traces[i];
     SignalOrderEntry e;
     e.kind = signal_kind_of(t);
-    e.channel_index = t->get_index();
+    e.channel_index = (e.kind == SignalKind::Decoder)
+                          ? decoder_ordinal_of(_view, t)
+                          : t->get_index();
     e.view_index = t->get_view_index();
     if (e.kind == SignalKind::Decoder)
       e.bound_logic = decoder_bound_logic_indices(t);
@@ -562,8 +592,9 @@ pv::data::DecoderLayoutMap ViewSignalSync::capture_decoder_layout() {
     // 顺序以布局模型为准；模型尚无记录（新解码行尚未归一化）时退回镜像值，
     // 随后由归一化事务登记定序。高度是 View 采集的几何镜像。
     st.view_index = t->get_view_index();
+    const int key = decoder_ordinal_of(_view, t);
     if (authoritative) {
-      const auto it = authoritative->find(t->get_index());
+      const auto it = authoritative->find(key);
       if (it != authoritative->end())
         st.view_index = it->second.view_index;
     }
@@ -573,7 +604,7 @@ pv::data::DecoderLayoutMap ViewSignalSync::capture_decoder_layout() {
       stack->set_view_index_hint(st.view_index);
       stack->set_height_hint(st.own_height);
     }
-    layout[t->get_index()] = st;
+    layout[key] = st;
   }
   return layout;
 }
@@ -592,7 +623,7 @@ void ViewSignalSync::apply_decoder_layout_from_document() {
     auto *decode = t->as_decode();
     if (!decode)
       continue;
-    const auto it = layout.find(t->get_index());
+    const auto it = layout.find(decoder_ordinal_of(_view, t));
     if (it == layout.end())
       continue;
     t->set_view_index(it->second.view_index);
@@ -1348,7 +1379,9 @@ bool ViewSignalSync::commit_trace_drag_order() {
     Trace *trace = all_traces[i];
     SignalOrderEntry e;
     e.kind = signal_kind_of(trace);
-    e.channel_index = trace->get_index();
+    e.channel_index = (e.kind == SignalKind::Decoder)
+                          ? decoder_ordinal_of(_view, trace)
+                          : trace->get_index();
     e.view_index = static_cast<int>(i);
     e.id = i;
     explicit_entries.push_back(std::move(e));

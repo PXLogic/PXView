@@ -99,6 +99,7 @@ std::unique_ptr<DecodeTrace> ViewDerivedTraces::create_decode_trace(
     std::shared_ptr<pv::data::DecoderStack> stack, int index) {
   auto dt = std::make_unique<DecodeTrace>(_view->session_ptr(), stack, index);
   dt->set_view(_view);
+  dt->set_decoder_ordinal(index);
   // 出生顺序只从 .pxc hint 回退（tab 文档布局由 rebuild 路径的
   // apply_decoder_layout_from_document() 统一覆盖）。-1 = 无用户/恢复顺序，
   // 由 normalize_view_indices() 按绑定默认锚定，不再伪造显式序号。
@@ -385,6 +386,9 @@ void ViewDerivedTraces::sync_derived_traces() {
     bool exists = false;
     for (auto &dt : _own_decode_traces) {
       if (dt->decoder().get() == stack.get()) {
+        // 解码栈列表前移后（删除中间解码器）刷新稳定序号，保持与
+        // 文档 decoder stacks 位置 / 布局模型键一致。
+        dt->set_decoder_ordinal(decode_index);
         exists = true;
         break;
       }

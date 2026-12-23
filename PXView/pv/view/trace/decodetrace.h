@@ -105,6 +105,13 @@ public:
 
   inline std::shared_ptr<pv::data::DecoderStack> decoder() { return _decoder_stack; }
 
+  // 解码行的稳定序号（创建时在所属文档 decoder stack 列表中的位置）。
+  // 布局模型键 / decoder_layout 持久化键用它。注意不能用 Trace::get_index()：
+  // 对解码行它返回 _index_list.front() —— 选项对话框提交绑定后那是“首个绑定
+  // 逻辑通道号”（如绑定 {0,3} → 0），不是行标识，多个解码行会撞键。
+  inline int decoder_ordinal() const { return _decoder_ordinal; }
+  inline void set_decoder_ordinal(int ordinal) { _decoder_ordinal = ordinal; }
+
   // Mirror the height into DecoderStack::height_hint so the .pxc profile
   // persists it (same contract as view_index_hint).
   void set_own_height(int height) override;
@@ -221,6 +228,7 @@ public:
 private:
   data::DataSource *_data_source = nullptr;
   std::shared_ptr<pv::data::DecoderStack> _decoder_stack;
+  int _decoder_ordinal = 0;
   
   uint64_t _decode_cursor1; // the cursor key, sample start index
   uint64_t _decode_cursor2;

@@ -192,6 +192,7 @@ DecodeTrace::DecodeTrace(pv::SigSession *session,
   _colour = getChannelColor(index % 16);
 
   _decoder_stack = decoder_stack;
+  _decoder_ordinal = index;
 _data_source = session;
 // P0-3 fix: _delete_flag removed.
   _decode_cursor1 = 0;
