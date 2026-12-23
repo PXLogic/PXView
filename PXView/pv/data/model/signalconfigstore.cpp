@@ -163,6 +163,15 @@ void SignalConfigStore::signal_config_from_json(const QJsonObject &obj) {
   _signal_config.is_valid = true;
 }
 
+void SignalConfigStore::sync_channel_view_indices(
+    const ChannelLayoutMap &layout) {
+  for (auto &ch : _signal_config.channels) {
+    const auto it = layout.find({ch.type, ch.index});
+    if (it != layout.end())
+      ch.view_index = it->second.view_index;
+  }
+}
+
 void SignalConfigStore::decoder_layout_remove_at(int index) {
   DecoderLayoutMap next;
   for (const auto &[k, v] : _decoder_layout) {

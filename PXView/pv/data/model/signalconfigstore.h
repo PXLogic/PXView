@@ -144,6 +144,12 @@ public:
 
   const SignalConfig &get_signal_config() const { return _signal_config; }
   SignalConfig &get_signal_config() { return _signal_config; }
+
+  // 把 View 层归一化后的通道 view_index 回写到已保存的通道配置。
+  // 否则后续 apply_device_intent → rebuild_signals_from_config 会用旧
+  // view_index 重建通道，与新锚定解码行的 view_index 冲突（同值撞车时
+  // 解码行在 tie-break 中输给逻辑通道，被挤离锚点位置）。
+  void sync_channel_view_indices(const ChannelLayoutMap &layout);
   void set_pending_config(const SignalConfig &cfg) {
     _pending_device_config = cfg;
   }

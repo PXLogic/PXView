@@ -138,6 +138,9 @@ private:
   // --- signals_changed() split helpers (was 300-line God-method) ---
 
   void normalize_view_indices();
+  // 把归一化后的通道 view_index / 解码器布局写回当前文档配置，使后续
+  // rebuild_signals_from_config() 不会用旧顺序覆盖刚归一化的结果。
+  void persist_layout_to_document();
 
   // 不变量校验：view_index 必须构成 0..n-1 的连续序列（无重复、无空洞），
   // 且每个 group 内的 view_index 必须连续。

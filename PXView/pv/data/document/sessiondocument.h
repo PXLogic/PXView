@@ -203,6 +203,9 @@ std::shared_ptr<LogicSnapshot> get_logic_snapshot_shared() override { return _lo
                                              channel_colours);
   }
   void apply_signal_config() { _signal_config_store->apply_signal_config(); }
+  void sync_channel_view_indices(const ChannelLayoutMap &layout) {
+    _signal_config_store->sync_channel_view_indices(layout);
+  }
   void apply_pending_config() {
     _signal_config_store->apply_pending_config();
   }

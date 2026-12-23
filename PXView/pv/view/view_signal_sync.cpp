@@ -173,6 +173,65 @@ void ViewSignalSync::compute_signal_groups() {
   }
 }
 
+void ViewSignalSync::persist_layout_to_document() {
+  pv::data::SessionDocument *doc = nullptr;
+  if (_view->data_sync_delegate() && _view->data_sync_delegate()->document_ptr())
+    doc = _view->data_sync_delegate()->document_ptr();
+  if (!doc && _view->session_ptr())
+    doc = _view->session_ptr()->get_active_document();
+  if (!doc)
+    return;
+
+  // 只有当文档里保存的通道顺序与当前 View 轨道顺序一致时才回写。
+  // 设备档案 (.pxc) 刚载入、或文档配置来自另一状态时，二者顺序不同：
+  // 此时文档配置是待应用的权威来源，归一化结果不能反向覆盖它（否则
+  // 会把用户自定义的通道顺序抹成默认顺序）。
+  const auto &cfg = doc->get_signal_config();
+  if (!cfg.is_valid || cfg.channels.empty())
+    return;
+
+  std::map<int, int> trace_view_by_channel;
+  for (const auto &sig : _view->get_own_signals()) {
+    if (!sig || sig->signal_type() != SR_CHANNEL_LOGIC)
+      continue;
+    if (sig->get_view_index() >= 0)
+      trace_view_by_channel[sig->get_index()] = sig->get_view_index();
+  }
+
+  auto sorted_order = [](std::vector<std::pair<int, int>> v) {
+    std::sort(v.begin(), v.end());
+    std::vector<int> out;
+    out.reserve(v.size());
+    for (const auto &p : v)
+      out.push_back(p.second);
+    return out;
+  };
+
+  std::vector<std::pair<int, int>> cfg_pairs;
+  for (const auto &ch : cfg.channels) {
+    if (ch.view_index >= 0 && trace_view_by_channel.count(ch.index))
+      cfg_pairs.emplace_back(ch.view_index, ch.index);
+  }
+  std::vector<std::pair<int, int>> trace_pairs;
+  for (const auto &kv : trace_view_by_channel)
+    trace_pairs.emplace_back(kv.second, kv.first);
+  if (sorted_order(cfg_pairs) != sorted_order(trace_pairs))
+    return;
+
+  pv::data::ChannelLayoutMap channel_layout;
+  for (const auto &sig : _view->get_own_signals()) {
+    if (!sig)
+      continue;
+    pv::data::ChannelLayoutState st;
+    st.view_index = sig->get_view_index();
+    st.v_offset = sig->get_v_offset();
+    st.own_height = sig->get_own_height();
+    channel_layout[{sig->signal_type(), sig->get_index()}] = st;
+  }
+  doc->sync_channel_view_indices(channel_layout);
+  doc->save_decoder_layout(capture_decoder_layout());
+}
+
 void ViewSignalSync::normalize_view_indices() {
   // ====================================================================
   // 统一 view_index 归一化函数 (redesign-channel-order-architecture)
@@ -211,8 +270,21 @@ void ViewSignalSync::normalize_view_indices() {
 
   normalize_signal_order(entries, _view->is_logic_rendering_mode());
 
-  for (const auto &e : entries)
-    all_traces[e.id]->set_view_index(e.view_index);
+  bool changed = false;
+  for (const auto &e : entries) {
+    Trace *tr = all_traces[e.id];
+    if (tr->get_view_index() != e.view_index) {
+      changed = true;
+      tr->set_view_index(e.view_index);
+    }
+  }
+
+  // 归一化改变了轨道顺序 → 立即同步进当前标签页文档的通道/解码器布局
+  // 配置。否则下一拍 apply_device_intent() → rebuild_signals_from_config()
+  // 会用旧 view_index 重建通道，与新锚定解码行的 view_index 冲突（同值
+  // 撞车时解码行按 tie-break 输给逻辑通道，被挤离锚点位置）。
+  if (changed)
+    persist_layout_to_document();
 
   // 不变量 1（view_index 是 0..n-1 的排列）只依赖刚赋的值，可在此立即校验。
   // 不变量 2（每个 group 内 view_index 连续）依赖 _signal_groups，而后者由
