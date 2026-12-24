@@ -1717,6 +1717,28 @@ bool DeviceAgent::get_config_uint64(int key, uint64_t &value, const sr_channel *
     return false;
 }
 
+bool DeviceAgent::get_adc_channel(uint64_t &channel)
+{
+    if (!_dev_handle)
+        return false;
+    GVariant *gvar = get_config(SR_CONF_ADC_CHANNEL);
+    if (!gvar || !g_variant_is_of_type(gvar, G_VARIANT_TYPE_UINT64)) {
+        if (gvar)
+            g_variant_unref(gvar);
+        return false;
+    }
+    channel = g_variant_get_uint64(gvar);
+    g_variant_unref(gvar);
+    return true;
+}
+
+bool DeviceAgent::set_adc_channel(uint64_t channel)
+{
+    if (!_dev_handle)
+        return false;
+    return set_config_uint64(SR_CONF_ADC_CHANNEL, channel);
+}
+
 bool DeviceAgent::set_config_uint64(int key, uint64_t value, const sr_channel *ch, const sr_channel_group *cg)
 {
     if (!_dev_handle) {

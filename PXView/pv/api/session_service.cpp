@@ -1482,6 +1482,37 @@ Result<void> SessionService::set_channel_enabled(int16_t index, bool enabled) {
             if (m)
                 m->set_enabled(enabled);
         }
+        // 单路硬件 ADC（wch-ch32h417 / SR_CONF_ADC_CHANNEL）：与参考项目
+        // channels.cpp::checkbox_toggled 一致，A0/A1 互斥且同步硬件通道。
+        // 这样 MCP/API 启用模拟通道后，驱动采样通道与 UI 显示通道不会分叉。
+        uint64_t adc_ch = 0;
+        if (enabled && _device && _device->get_adc_channel(adc_ch)) {
+            int analog_ordinal = 0;
+            for (const GSList *l = _device->get_channels(); l; l = l->next) {
+                sr_channel *probe = reinterpret_cast<sr_channel*>(l->data);
+                if (probe && probe->type == SR_CHANNEL_ANALOG &&
+                    probe->index == index) {
+                    adc_ch = static_cast<uint64_t>(analog_ordinal);
+                    break;
+                }
+                if (probe && probe->type == SR_CHANNEL_ANALOG)
+                    analog_ordinal++;
+            }
+            _device->set_adc_channel(adc_ch);
+            analog_ordinal = 0;
+            for (const GSList *l = _device->get_channels(); l; l = l->next) {
+                sr_channel *probe = reinterpret_cast<sr_channel*>(l->data);
+                if (!probe || probe->type != SR_CHANNEL_ANALOG)
+                    continue;
+                const bool want = (static_cast<uint64_t>(analog_ordinal) == adc_ch);
+                sr_dev_channel_enable(probe, want);
+                if (_session) {
+                    if (auto m = _session->get_signal_by_index(probe->index))
+                        m->set_enabled(want);
+                }
+                analog_ordinal++;
+            }
+        }
         // 广播 typed DeviceOptionsUpdated → GUI 刷新 dock 网格/viewport
         // （此前漏掉，dock 数字通道网格与 viewport 分组卡片不同步）。
         notify_device_options_updated();

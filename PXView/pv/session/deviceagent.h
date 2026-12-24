@@ -297,6 +297,12 @@ public:
     bool get_config_uint64(int key, uint64_t &value, const sr_channel *ch = nullptr, const sr_channel_group *cg = nullptr);
     bool set_config_uint64(int key, uint64_t value, const sr_channel *ch = nullptr, const sr_channel_group *cg = nullptr) override;
 
+    // 单路硬件 ADC 选择（wch-ch32h417 等声明 SR_CONF_ADC_CHANNEL 的设备）。
+    // 硬件一次只能采一路， Analog 模式下 UI 必须互斥启用 A0/A1 并在这里同步。
+    // 设备不支持该配置键时两个方法均返回 false。
+    bool get_adc_channel(uint64_t &channel);
+    bool set_adc_channel(uint64_t channel);
+
     bool get_config_uint16(int key, int &value, const sr_channel *ch = nullptr, const sr_channel_group *cg = nullptr);
     bool set_config_uint16(int key, int value, const sr_channel *ch = nullptr, const sr_channel_group *cg = nullptr) override;
 
