@@ -369,6 +369,11 @@ pv_add_qtest(test_trace_visitor
     view/test_trace_visitor.cpp
 )
 
+# 浮窗局部坐标钳制（毛刺滤波浮窗跨 DPI 飘到屏幕顶部的回归契约）
+pv_add_qtest(test_popup_position
+    view/test_popup_position.cpp
+)
+
 # ==== 通道拖动动画：双层 y 坐标契约 ====
 # 直接测试 Trace 的双层 y 坐标（_v_offset / _visual_v_offset）与动画入口。
 # 无 Widget / 数据源依赖: 测试内 MockRenderView + ProbeTrace 承接 repaint 回调

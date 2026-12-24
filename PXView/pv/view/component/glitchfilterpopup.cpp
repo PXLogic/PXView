@@ -25,6 +25,7 @@
 
 #include <algorithm>
 
+#include "pv/view/component/popup_position.h"
 #include "pv/config/appconfig.h"
 #include "pv/core/langresource.h"
 #include <QComboBox>
@@ -41,8 +42,10 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QCheckBox>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QWindow>
 
 #include "pv/view/signal/logicsignal.h"
 #include "pv/view/component/pulsehistogramwidget.h"
@@ -684,35 +687,76 @@ void GlitchFilterPopup::open_for_batch(const std::vector<LogicSignal*>& sigs, co
     emit preview_batch_changed(_target_sigs, initial_threshold, current_mode());
 }
 
-void GlitchFilterPopup::show_and_position(const QPoint& anchor_pos)
+void GlitchFilterPopup::show_and_position(const QPoint& anchor_local)
 {
-    // 弹出位置(参考实现:屏幕边缘检测,避免超出)
-    QPoint pos = anchor_pos;
-    adjustSize();
-    QScreen* screen = QGuiApplication::screenAt(pos);
-    if (!screen) screen = QGuiApplication::primaryScreen();
-    if (screen) {
-        QRect geom = screen->availableGeometry();
-        if (pos.y() + height() > geom.bottom() - 8) {
-            pos.setY(geom.bottom() - height() - 8);
-        }
-        if (pos.x() + width() > geom.right() - 8) {
-            // 右侧放不下,尝试放到锚点左侧
-            pos.setX(pos.x() - width() - 16);
-        }
+    _anchor_local = anchor_local;
+
+    // 跨 DPI 修复：隐藏的顶层弹窗可能还挂在旧屏幕（主屏）的 DPR 上，
+    // 此时 move() 会按旧屏幕的 DPR/原点换算，落到副屏后再被系统
+    // WM_DPICHANGED 的建议矩形二次挪动，表现就是弹窗飘到屏幕顶部。
+    // 先建出原生窗口并绑定到宿主窗口当前所在屏幕，再定位。
+    QWindow* host = _view.window() ? _view.window()->windowHandle() : nullptr;
+    createWinId();
+    if (QWindow* pw = windowHandle()) {
+        if (host && pw->screen() != host->screen())
+            pw->setScreen(host->screen());
     }
-    move(pos);
+    if (!_host_screen_connected && host) {
+        connect(host, &QWindow::screenChanged, this,
+                &GlitchFilterPopup::on_host_screen_changed);
+        _host_screen_connected = true;
+    }
+
+    adjustSize();
+    apply_position();
 
     // 淡入动画 200ms(增强体验;对应参考实现 FilterPopup::openForChannel)
     setWindowOpacity(0.0);
     show();
     raise();
     activateWindow();
+    // show() 之后原生窗口才真正落到目标屏幕：再定位一次，覆盖 Qt/系统在
+    // DPI 切换时按建议矩形做的二次移动。
+    apply_position();
+    // 宿主窗口跨屏后 MainFrame 还有一次 100ms 延迟的 DPI 同步，延后再校正。
+    QTimer::singleShot(150, this, [this]() {
+        if (isVisible())
+            apply_position();
+    });
+
     auto* fade = new QPropertyAnimation(this, "windowOpacity", this);
     fade->setDuration(200);
     fade->setStartValue(0.0);
     fade->setEndValue(1.0);
     fade->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void GlitchFilterPopup::apply_position()
+{
+    // 在 View 的局部逻辑坐标里做边界钳制，不依赖 QScreen::availableGeometry()。
+    // Windows 混合 DPI 下 Qt 的屏幕几何原点与逻辑尺寸/全局坐标口径不一致
+    // （2K 主屏 + 1080p 副屏时尤其明显），拿全局坐标去和 availableGeometry()
+    // 比较会把弹窗钳到屏幕顶部甚至屏幕外。
+    const QPoint local = clamp_popup_position(
+        _anchor_local, QSize(width(), height()), QSize(_view.width(), _view.height()), 8);
+    move(_view.mapToGlobal(local));
+}
+
+void GlitchFilterPopup::on_host_screen_changed(QScreen* screen)
+{
+    (void)screen;
+    if (!isVisible())
+        return;
+    // 让系统这一轮 WM_DPICHANGED / 建议矩形重排先跑完，再贴回锚点；
+    // 150ms 那次覆盖 MainFrame 延迟的 DPI 同步（UpdateChildDpi/ReShowWindow）。
+    QTimer::singleShot(0, this, [this]() {
+        if (isVisible())
+            apply_position();
+    });
+    QTimer::singleShot(150, this, [this]() {
+        if (isVisible())
+            apply_position();
+    });
 }
 
 void GlitchFilterPopup::on_slider_moved(int value)

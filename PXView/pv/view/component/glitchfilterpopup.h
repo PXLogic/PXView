@@ -43,6 +43,7 @@ class QCloseEvent;
 class QShowEvent;
 class QSpinBox;
 class QCheckBox;
+class QScreen;
 
 namespace pv {
 
@@ -127,7 +128,11 @@ private:
     void update_stats();
     void refresh_from_signal();  // 重新计算直方图与默认值
     void rebuild_histogram();    // 用当前 _max_spinbox 值作为 cap 重建直方图+滑块范围
-    void show_and_position(const QPoint& anchor_pos);  // 定位 + 淡入显示
+    void show_and_position(const QPoint& anchor_local);  // 定位 + 淡入显示（View 局部逻辑坐标）
+    // 按 _anchor_local 把弹窗贴回锚点并钳制在 View 范围内（局部坐标，跨 DPI 安全）。
+    void apply_position();
+    // 宿主窗口跨屏/DPI 切换：等系统那轮重排结束后再贴回锚点。
+    void on_host_screen_changed(QScreen* screen);
     void retranslateUi();
     void retranslate_title_and_buttons();  // 标题/按钮文案(依赖 _is_batch_mode + _open_display_name)
 
@@ -140,6 +145,8 @@ private:
     void UpdateFont() override;
 
     View& _view;
+    QPoint _anchor_local;          // 锚点(View 局部逻辑坐标)，跨屏重定位用
+    bool _host_screen_connected = false;
     LogicSignal* _target_sig = nullptr;  // 单通道模式主信号(batch 模式 = _target_sigs[0])
     std::vector<LogicSignal*> _target_sigs;  // 批量模式所有目标信号(单通道模式仅含 _target_sig)
     bool _is_batch_mode = false;

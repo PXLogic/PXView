@@ -35,11 +35,7 @@
 #include <algorithm>
 #include <vector>
 
-#include <QCursor>
-#include <QGuiApplication>
 #include <QPoint>
-#include <QRect>
-#include <QScreen>
 
 #include "pv/view/view.h"
 
@@ -79,28 +75,16 @@ void ViewGlitchFilter::on_show_glitch_filter_popup(
 
   // 对齐 HTML 原型:弹窗紧贴 name 区右侧 (label-row.right + 8),
   // 垂直方向对齐轨道上界(sig->get_y() - totalHeight/2)。
-  int name_right = _view->header_widget()
-                       ? _view->header_widget()->width() - sig->get_rightWidth()
-                       : 0;
+  // 锚点用 View 的局部逻辑坐标（不再在这里换算全局坐标并拿 availableGeometry
+  // 钳制：Windows 混合 DPI 下 2K 主屏 + 1080p 副屏的全局坐标口径不一致，
+  // 会把弹窗钳到屏幕顶部）。表头绘制按 -vOffset 平移，这里同样扣掉滚动偏移。
+  auto* header = _view->header_widget();
+  int name_right = header ? header->width() - sig->get_rightWidth() : 0;
   int anchor_x = name_right + 8;
-  int anchor_y = sig->get_y() - sig->get_totalHeight() / 2;
-  QPoint anchor = _view->header_widget()
-                      ? _view->header_widget()->mapToGlobal(QPoint(anchor_x, anchor_y))
-                      : QCursor::pos();
-
-  // Keep the popup on screen (assume ~420x500 popup size).
-  QScreen *screen = QGuiApplication::screenAt(anchor);
-  if (screen) {
-    QRect geo = screen->availableGeometry();
-    if (anchor.x() + 420 > geo.right())
-      anchor.setX(geo.right() - 420);
-    if (anchor.y() + 500 > geo.bottom())
-      anchor.setY(geo.bottom() - 500);
-    if (anchor.x() < geo.left())
-      anchor.setX(geo.left());
-    if (anchor.y() < geo.top())
-      anchor.setY(geo.top());
-  }
+  const int vOff = (_view->get_work_mode() != DSO) ? _view->get_vOffset() : 0;
+  int anchor_y = sig->get_y() - sig->get_totalHeight() / 2 - vOff;
+  QPoint anchor = header ? header->mapTo(_view, QPoint(anchor_x, anchor_y))
+                         : QPoint(anchor_x, anchor_y);
 
   _glitch_filter_popup->open_for_signal(sig, anchor);
 }

@@ -19,6 +19,7 @@ PXView V1.6.9
 * Viewport::measure() 增加 LogicSignal::has_measure_data() 热路径守卫，未采集/未打开文件而无数据时直接跳过整轮 measure/edges/edge 调用（原实现每通道每帧、鼠标移动 60Hz 都走失败分支），结果状态与返回 false 一致。
 
 【问题修复】
+* 修复毛刺滤波浮窗跨 DPI 时飘到屏幕顶部（只剩底部两行可见）：Windows 混合 DPI（2K 主屏 + 1080p 副屏）下 Qt 的屏幕几何原点与全局坐标口径不一致，原实现用 mapToGlobal + availableGeometry 钳制会算出负 Y；现改为在 View 局部逻辑坐标内钳制，并在显示前把弹窗绑定到宿主窗口当前屏幕、跨屏后重新贴回锚点，同时修正表头滚动时锚点未扣 vOffset 的偏移。新增 test_popup_position 回归用例（已双向验证）。
 * 左侧通道表头区域支持鼠标滚轮上下滚动通道列表（与右侧波形区滚轮缩放形成对照）：滚轮在表头空白/通道行处滚动列表，DSO/数学通道旋钮区域仍保留滚轮调档，Shift+滚轮行为不变。
 * 修复切换通道模式后数字通道仍显示旧数量（选 8 通道只剩 0/1）及点击模式单选按钮文字抖动：PXLogic 驱动 config_set(CHANNEL_MODE) 经 pxlogic_adjust_probes() 真正增删 sdi->channels，而 DeviceOptionsDock 原逻辑只刷新勾选态、不重建面板（该假设仅对 demo 成立）；现抽出 rebuild_channel_labels()/refresh_channel_grid()，通道数变化时只重建数字/模拟通道方块网格，不重建单选按钮组，既同步通道数又避免文字抖动。
 * 修复用户解码器导入的递归复制问题：改用 pv::path::CopyDirectory()，导入前校验 __init__.py 与 pd.py、目标同名目录已存在则提示，避免把用户目录自身递归拷入目标。
