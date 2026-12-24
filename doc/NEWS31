@@ -24,6 +24,7 @@ PXView V1.6.9
 * 修复用户解码器导入的递归复制问题：改用 pv::path::CopyDirectory()，导入前校验 __init__.py 与 pd.py、目标同名目录已存在则提示，避免把用户目录自身递归拷入目标。
 
 【构建与工程】
+* RC 候选构建（dev 分支 push）暂不构建 macOS：macOS job 连续两次因分配不到 macos-15 runner 被取消，导致 build.yml 整轮失败、publish-rc 的 CD 门槛卡死；现 dev push 跳过 mac job（正式版 tag push、main/view_and_data 分支与手动 workflow_dispatch 仍照常构建 macOS），runner 供应恢复后去掉 if 里的 refs/heads/dev 排除即可恢复。
 * 发布版默认日志级别降为 WARN：未指定 -l 时不再把 info/dbg 启动/悬停/重绘诊断刷到终端，调试可用 -l 3/-l 4 显式打开。
 * 绘制/测量热路径日志降噪：rasterize_logic_channel、LogicSignal::paint_mid/measure/is_by_edge/edge、DsoSignal::paint_mid、Trace::get_index、ViewportInteraction 边沿导航、TitleBar::resizeEvent 等处把“无数据/采样率 0”这类预期状态的 pxv_warn 降级为受 PXV_VERBOSE_REPEAT_LOG 编译期开关控制的 pxv_dbg，并移除标题栏字体诊断日志。
 * 开发版本升至 1.6.9，CI 稳定版 tag 查询改用 REST API 并排除 RC；更新 libsigrok、pxview-docs 子模块指针。

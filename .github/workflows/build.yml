@@ -32,9 +32,9 @@ on:
     branches:
       - main
       - view_and_data
-      # dev = 集成/候选构建通道。push 到 dev 只构建三平台安装包并自检，
-      # 本工作流不建 Release；对外发布由 release-ci.yml 的 publish-rc 作业在
-      # 同一次 push 的测试全绿后自动执行（它要求本工作流同一提交也全绿）。
+      # dev = 集成/候选构建通道。push 到 dev 只构建安装包并自检（暂不含 macOS，
+      # 见 mac job 的 if 注释），本工作流不建 Release；对外发布由 release-ci.yml 的
+      # publish-rc 作业在同一次 push 的测试全绿后自动执行（它要求本工作流同一提交也全绿）。
       - dev
   pull_request:
     branches:
@@ -640,7 +640,13 @@ jobs:
   mac:
     name: macOS (${{ matrix.arch }})
     needs: developer-manual
-    if: ${{ github.event.inputs.targets == 'mac' || github.event.inputs.targets == 'both' || github.event.inputs.targets == 'all' || github.event_name == 'push' || github.event_name == 'pull_request' }}
+    # ★ 2026-12-24 起 dev 分支 push（= RC 候选构建）暂不构建 macOS：连续两次
+    #   macOS job 因分配不到 macos-15 runner 排队约 15 分钟后被取消，整条
+    #   build.yml run 判失败，publish-rc 的 CD 门槛（要求 build.yml success）
+    #   随之卡死。RC 先只出 Linux / Windows；正式版（tag push v*）、main /
+    #   view_and_data 的 push 与手动 workflow_dispatch 仍照常构建 macOS。
+    #   runner 供应恢复后删掉 `github.ref != 'refs/heads/dev'` 这一条即可恢复。
+    if: ${{ github.event.inputs.targets == 'mac' || github.event.inputs.targets == 'both' || github.event.inputs.targets == 'all' || (github.event_name == 'push' && github.ref != 'refs/heads/dev') || github.event_name == 'pull_request' }}
     permissions:
       contents: write
     strategy:
