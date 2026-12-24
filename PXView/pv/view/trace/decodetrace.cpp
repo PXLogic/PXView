@@ -193,6 +193,9 @@ DecodeTrace::DecodeTrace(pv::SigSession *session,
 
   _decoder_stack = decoder_stack;
   _decoder_ordinal = index;
+  // Trace(name, index, type) 把解码器序号写进了 _index_list（首个解码器 = 0），
+  // 但解码行表头要显示的是绑定的逻辑通道号；有真实绑定时立刻覆盖。
+  sync_bound_channels();
 _data_source = session;
 // P0-3 fix: _delete_flag removed.
   _decode_cursor1 = 0;
@@ -1797,9 +1800,37 @@ size += 2 * analog_channel_count();
 return size == 0 ? 1 : size;
 }
 
+void DecodeTrace::sync_bound_channels() {
+  if (!_decoder_stack || _decoder_stack->stack().empty())
+    return;
+
+  auto *root = _decoder_stack->stack().front().get();
+  if (!root)
+    return;
+
+  std::list<int> indices;
+  for (const srd_channel *pdch : root->binded_probe_list()) {
+    const int idx = root->binded_probe_index(pdch);
+    if (idx < 0)
+      continue;
+    if (std::find(indices.begin(), indices.end(), idx) == indices.end())
+      indices.push_back(idx);
+  }
+  if (indices.empty())
+    return;
+
+  indices.sort();
+  _index_list = indices;
+}
+
 void DecodeTrace::paint_type_options(QPainter &p, int right, const QPoint pt,
                                      QColor fore) {
   (void)pt;
+
+  // 表头通道号始终以当前真实绑定为准：静默添加/会话恢复/MCP 绑定探针都
+  // 不会经过选项对话框的 set_index_list 路径，只靠构造时快照会一直显示
+  // 解码器序号（第一个解码器恒为 "0"）。
+  sync_bound_channels();
 
   int y = get_y();
   const QRectF group_index_rect = get_rect(CHNLREG, y, right);

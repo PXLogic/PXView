@@ -112,6 +112,13 @@ public:
   inline int decoder_ordinal() const { return _decoder_ordinal; }
   inline void set_decoder_ordinal(int ordinal) { _decoder_ordinal = ordinal; }
 
+  // 用根解码器当前真实绑定的逻辑通道号刷新 _index_list（表头通道号显示
+  // 与 get_index() 的数据来源）。构造时、以及每次绘制表头前调用，避免：
+  //   - 自动/静默添加解码器（未走选项对话框）时 _index_list 停留在构造参数
+  //     写入的“解码器序号”（首个解码器恒为 0）；
+  //   - 会话恢复 / MCP 绑定探针后没有同步到 View 层。
+  void sync_bound_channels();
+
   // Mirror the height into DecoderStack::height_hint so the .pxc profile
   // persists it (same contract as view_index_hint).
   void set_own_height(int height) override;
