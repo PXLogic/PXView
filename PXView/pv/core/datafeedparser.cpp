@@ -499,6 +499,75 @@ void DataFeedParser::data_feed_in(const struct sr_dev_inst *sdi,
 
     int mode = _state->device_agent().get_work_mode();
 
+    // 数据记录仪(ANALOG)模式：工具栏里选的"采样深度/时长"（如 20s）只是
+    // 停止上限，用户手动停止或设备提前结束时，实际落地样本数会远小于该上限。
+    // 例：20 MHz × 20 s = 4e8 个样本，但只采到 131072 个（6.55 ms）。
+    //
+    // 若 SR_DF_END 后视图仍按 4e8 展开，CollectEnd → receive_end() /
+    // auto_set_max_scale() 会把 scale 设成"20s 铺满屏宽"，
+    // AnalogSignal::paint_mid 的 samples_per_pixel 达到几十万，而
+    // get_sample_count() 只有十几万 —— 有效波形被压到不足一个像素，
+    // 屏幕上只剩 first_payload 值初始化清零的缓冲画出的 0 电平直线。
+    // 采集过程中能看到波形，是因为那时按接收进度绘制。
+    //
+    // 与 copy_data_to_document() 对 LOGIC 快照用 actual_limits 的思路一致：
+    // 结束时把视图的 sample limits 收敛到真实样本数，让 ruler / 缩放 /
+    // 保存重开后的时间轴三者一致。
+    //
+    // 仅适用于实时硬件/demo 采集。文件设备（.pxl 回放）绝不能套用：
+    // 回放是分块渐进推送的，加载/tab 切换/重复 Start collect 过程中会话
+    // 会在只读了几个 A-0/<block> 时就发一次 SR_DF_END（实测 10s 文件先
+    // 只读 524288 个样本）。此时把 _cur_samplelimits 收敛到"已读进度"，
+    // ViewDataSync::capture_init() 又会按 cur_sampletime() 把 scale 设成
+    // "这段短数据铺满屏宽"，于是 20 MHz 下 131072 样本显示为 6.55 ms、
+    // 524288 样本显示为 26 ms —— 也就是"10s 采样保存后重开变成 6ms"。
+    // 文件设备的 total samples 来自 header，本身就是真实长度，保持不动。
+    const bool replaying_file = _state->device_agent().is_file();
+    if (mode == ANALOG && !replaying_file) {
+      const uint64_t actual_samples = cd->get_analog()->get_sample_count();
+      const uint64_t configured = _coord->cur_samplelimits();
+      if (actual_samples > 0 && configured > actual_samples) {
+        pxv_info("SR_DF_END: ANALOG capture ended early, actual samples=%llu "
+                 "< configured limit=%llu (samplerate=%llu) — shrinking "
+                 "view sample limits to the real sample count",
+                 (unsigned long long)actual_samples,
+                 (unsigned long long)configured,
+                 (unsigned long long)_coord->cur_snap_samplerate());
+        _coord->set_cur_samplelimits(actual_samples);
+      }
+    } else if (mode == ANALOG && replaying_file) {
+      const uint64_t header_samples =
+          _state->device_agent().get_sample_limit();
+      pxv_info("SR_DF_END: ANALOG file replay, keeping view sample limits "
+               "at %llu (header total samples; replayed so far=%llu)",
+               (unsigned long long)_coord->cur_samplelimits(),
+               (unsigned long long)cd->get_analog()->get_sample_count());
+
+      // ANALOG 模式不走 RevEndPacket（只有 LOGIC/MSO 会广播），因此
+      // SigSession::copy_data_to_document() —— SessionDocument 唯一写入
+      // _samplerate / _samplelimits 的地方 —— 在 .pxl 回放时根本不会被调用。
+      // 而 ViewDataSync::document_snapshot_source() 在静止查看 tab 时裁决到
+      // Document，视图的 cur_sampletime() 于是读到一个 0 或上一次采集遗留的
+      // _samplelimits；ViewLayout::limit_scale_offset() 只在 sampletime>0 且
+      // samplerate>0 时重算 _maxscale，旧的（例如 6.55ms）上界会一直留着，
+      // ruler 与波形被钉死在前 6.5ms、缩放也出不去。
+      // 这里把 per-tab 文档的时间轴元数据同步为文件真实值（header），
+      // 与 _coord 的 cur_samplelimits 保持同一口径。
+      if (auto *reg = _state->document_registry()) {
+        data::SessionDocument *doc = reg->get_capture_owner_document()
+                                         ? reg->get_capture_owner_document()
+                                         : reg->get_active_document();
+        if (doc) {
+          doc->set_samplerate(_coord->cur_snap_samplerate());
+          doc->set_samplelimits(header_samples);
+          pxv_info("SR_DF_END: ANALOG file replay, synced document timeline "
+                   "to %llu samples @ %llu Hz",
+                   (unsigned long long)header_samples,
+                   (unsigned long long)_coord->cur_snap_samplerate());
+        }
+      }
+    }
+
     // Post a message to start all decode tasks.
     if (mode == LOGIC) {
       _event_bus->broadcast_async<interface::RevEndPacket>({});

@@ -705,6 +705,11 @@ std::vector<core::Subscription> _event_subscriptions;
   interface::DeviceChangeReason _device_change_reason =
       interface::DeviceChangeReason::UserSelection;
 
+  // set_device() 打开新设备失败后的回滚保护：release(false) 已销毁旧设备，
+  // 需要恢复到 prev_handle / 默认设备，否则 GUI 会停在无设备实例状态
+  // （设备选项面板被清空且不再重建）。此标志阻止恢复目标再次失败时递归。
+  bool _recovering_device_switch = false;
+
   // --- USB hotplug (libsigrok sr_listen_hotplug) ---
   // Hotplug callback runs on a libsigrok internal GThread; the static
   // trampoline forwards to the main thread via QMetaObject::invokeMethod
