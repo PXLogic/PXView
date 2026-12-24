@@ -191,6 +191,10 @@ private:
 
     // Sidebar
     widgets::SideBar        *_side_bar = nullptr;
+
+    // Last applied replay-mode indicator state (to log transitions only).
+    bool                     _replay_indicator_inited = false;
+    bool                     _replay_indicator_state = false;
 };
 
 } // namespace pv

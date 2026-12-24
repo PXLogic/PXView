@@ -40,6 +40,7 @@
 #include "pv/view/view.h"
 #include <QAbstractItemView>
 #include <QAction>
+#include <QHash>
 #include <QLabel>
 #include <cassert>
 #include <libusb-1.0/libusb.h>
@@ -1462,26 +1463,65 @@ void SamplingBar::update_device_list() {
 
   _device_selector->clear();
 
+  /* Opening a .pxl registers a new virtual-session device whose name is the
+   * file name — and saved files begin with the hardware's "<vendor> <model>"
+   * prefix, so the selector filled up with look-alike logic analyzers.
+   * get_device_list() marks those entries with [回放]/[Replay]; collapse
+   * identical replay entries HERE, in the UI layer, because API consumers
+   * index the raw array 1:1 against scanned_sdi()/file_devices().
+   * Must stay in sync with the prefix in SigSession::get_device_list(). */
+  const QString replay_prefix = AppConfig::Instance().IsLangCn()
+      ? QStringLiteral("[回放] ") : QStringLiteral("[Replay] ");
+  QHash<QString, int> replay_item_index;
+  int ui_index = 0;
+  int ui_selected = -1;
+
   for (int i = 0; i < dev_count; i++) {
     p = (array + i);
-    _device_selector->addItem(
-        QString(p->name), QVariant::fromValue((unsigned long long)p->handle));
+    const QString name = QString(p->name);
+    const QVariant handle_data =
+        QVariant::fromValue((unsigned long long)p->handle);
+    const bool is_replay = name.startsWith(replay_prefix);
 
-    if (i == select_index)
+    if (is_replay) {
+      auto found = replay_item_index.constFind(name);
+      if (found != replay_item_index.constEnd()) {
+        // The active registration must stay reachable in the selector.
+        if (i == select_index) {
+          _device_selector->setItemData(found.value(), handle_data);
+          cur_dev_handle = p->handle;
+          ui_selected = found.value();
+        }
+        continue;
+      }
+    }
+
+    _device_selector->addItem(name, handle_data);
+    if (is_replay)
+      replay_item_index.insert(name, ui_index);
+    if (i == select_index) {
       cur_dev_handle = p->handle;
+      ui_selected = ui_index;
+    }
+    ui_index++;
   }
   free(array);
 
-  _device_selector->setCurrentIndex(select_index);
+  _device_selector->setCurrentIndex(ui_selected);
 
   if (cur_dev_handle != _last_device_handle) {
     update_sample_rate_list();
     _last_device_handle = cur_dev_handle;
   }
 
-  _last_device_index = select_index;
+  // _last_device_index is used to restore the selector when a save-confirm
+  // prompt is cancelled, so it must be the COMBO index, not the raw index.
+  _last_device_index = ui_selected;
   int width = _device_selector->sizeHint().width();
   _device_selector->view()->setMinimumWidth(width + 30);
+  pxv_dbg("Device selector: %d entries from %d devices "
+           "(collapsed %d duplicate replay devices), selected=%d",
+           ui_index, dev_count, dev_count - ui_index, ui_selected);
 
   _updating_device_list = false;
 }

@@ -754,6 +754,32 @@ void DockManager::update_toolbar_view_status() {
             _drawer_current_page = -1;
         }
     }
+
+    /* A file ("virtual-session") device is a replay source: pressing the
+     * Start button re-reads the .pxl archive, it does NOT acquire from the
+     * hardware. Users who saved a capture and then pressed Start repeatedly
+     * kept replaying the old file and thought the new capture was broken.
+     * Make the state visible right on the button and in its tooltip. */
+    const bool is_replay = _wnd->device_agent() &&
+                           _wnd->device_agent()->is_file();
+    const bool cn = AppConfig::Instance().IsLangCn();
+    _side_bar->setItemTextOverride(_wnd->SIDEBAR_RUNSTOP,
+        is_replay ? (cn ? QStringLiteral("回放") : QStringLiteral("Replay"))
+                  : QString());
+    if (!_replay_indicator_inited || _replay_indicator_state != is_replay) {
+        _replay_indicator_inited = true;
+        _replay_indicator_state = is_replay;
+        pxv_info("Replay-mode indicator: %s (file device=%d); "
+                 "Start button label=%s",
+                 is_replay ? "ON" : "OFF", is_replay ? 1 : 0,
+                 is_replay ? "回放/Replay" : "Start");
+    }
+    if (const auto *run_item = _side_bar->getItem(_wnd->SIDEBAR_RUNSTOP)) {
+        run_item->button->setToolTip(is_replay
+            ? (cn ? QStringLiteral("回放模式：当前设备是数据文件，点击「开始」只会重新回放该文件，不会采集硬件。\n要采集硬件，请在设备列表选回真实设备。")
+                  : QStringLiteral("Replay mode: the current device is a data file. Pressing Start replays it and does NOT capture from hardware.\nSelect a real device in the device list to capture."))
+            : QString());
+    }
 }
 
 } // namespace pv

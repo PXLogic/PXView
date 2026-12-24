@@ -457,11 +457,32 @@ void SideBar::setItemRunning(int index, bool running) {
     if (item.index == index) {
       item.button->setRunning(running);
       if (item.defaultText == "Start") {
-        item.button->setText(running ? L_S(STR_PAGE_TOOLBAR, "IDS_TOOLBAR_RUN_STOP", "Stop") 
-                                     : L_S(STR_PAGE_TOOLBAR, item.textId, "Start"));
+        item.button->setText(running
+            ? L_S(STR_PAGE_TOOLBAR, "IDS_TOOLBAR_RUN_STOP", "Stop")
+            : (item.textOverride.isEmpty()
+                   ? L_S(STR_PAGE_TOOLBAR, item.textId, "Start")
+                   : item.textOverride));
       } else if (item.defaultText == "Instant") {
         item.button->setText(running ? L_S(STR_PAGE_TOOLBAR, "IDS_TOOLBAR_ONE_STOP", "Stop") 
                                      : L_S(STR_PAGE_TOOLBAR, item.textId, "Instant"));
+      }
+      break;
+    }
+  }
+}
+
+void SideBar::setItemTextOverride(int index, const QString &text) {
+  for (auto &item : _items) {
+    if (item.index == index) {
+      item.textOverride = text;
+      // While running the button shows "Stop" and must keep doing so; the
+      // override is reapplied by setItemRunning(false) when the run ends.
+      if (!item.button->isRunning()) {
+        item.button->setText(text.isEmpty()
+            ? L_S(STR_PAGE_TOOLBAR, item.textId,
+                  item.defaultText.toUtf8().constData())
+            : text);
+        item.button->update();
       }
       break;
     }
@@ -489,8 +510,10 @@ const SideBar::ItemInfo *SideBar::getItem(int index) const {
 
 void SideBar::UpdateLanguage() {
   for (auto &item : _items) {
-    item.button->setText(L_S(STR_PAGE_TOOLBAR, item.textId,
-                             item.defaultText.toUtf8().constData()));
+    item.button->setText(item.textOverride.isEmpty()
+        ? L_S(STR_PAGE_TOOLBAR, item.textId,
+              item.defaultText.toUtf8().constData())
+        : item.textOverride);
   }
 }
 
