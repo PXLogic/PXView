@@ -709,22 +709,12 @@ void Header::mouseReleaseEvent(QMouseEvent *event) {
 void Header::wheelEvent(QWheelEvent *event) {
   assert(event);
 
-  int x = 0;
-  int y = 0;
+  const QPoint ad = event->angleDelta();
+  const int anglex = ad.x();
+  const int angley = ad.y();
+
   int delta = 0;
   bool isVertical = true;
-  QPoint pos;
-  (void)x;
-  (void)y;
-
-  x = static_cast<int>(event->position().x());
-  y = static_cast<int>(event->position().y());
-  int anglex = event->angleDelta().x();
-  int angley = event->angleDelta().y();
-
-  pos.setX(x);
-  pos.setY(y);
-
   if (anglex == 0 || abs_val(angley) >= abs_val(anglex)) {
     delta = angley;
     isVertical = true;
@@ -733,52 +723,72 @@ void Header::wheelEvent(QWheelEvent *event) {
     isVertical = false;
   }
 
-  if (isVertical) {
-    if (event->modifiers() & Qt::ShiftModifier) {
-      int vOffset = _view.get_vOffset();
-      vOffset -= delta;
-      vOffset = max(0, vOffset);
-      _view.verticalScrollBar()->setSliderPosition(vOffset);
-      return;
-    }
+  if (delta == 0 || !isVertical) {
+    // 水平滚轮在 Header 没有对应语义（横向平移/缩放留给右侧波形区）。
+    event->ignore();
+    return;
+  }
 
-    std::vector<Trace *> traces;
-    _view.get_traces(ALL_VIEW, traces);
-    // Vertical scrolling
-    double shift = 0;
+  // 滚轮上下滚动通道列表（与右侧波形区"滚轮=缩放"形成对照）。
+  // 只有支持纵向偏移的模式才滚动：DSO 模式没有纵向滚动，Header 绘制也不
+  // 应用 vOffset，滚了只会让表头与波形错位。
+  auto scroll_vertical = [this, delta]() {
+    if (_view.get_work_mode() == DSO)
+      return;
+    QScrollBar *vbar = _view.verticalScrollBar();
+    int vOffset = _view.get_vOffset() - delta;
+    vOffset = max(vbar->minimum(), min(vOffset, vbar->maximum()));
+    vbar->setSliderPosition(vOffset);
+  };
+
+  // Shift+滚轮始终滚动列表（保留原有行为，不触发旋钮）。
+  if (event->modifiers() & Qt::ShiftModifier) {
+    scroll_vertical();
+    event->accept();
+    return;
+  }
+
+  // 旋钮（DSO/Math 的 vDial）等自身消费滚轮的控件优先；其余区域滚动列表。
+  std::vector<Trace *> traces;
+  _view.get_traces(ALL_VIEW, traces);
+  double shift = 0;
 
 #ifdef Q_OS_DARWIN
-    static bool active = true;
-    static int64_t last_time;
-    if (event->source() == Qt::MouseEventSynthesizedBySystem) {
-      if (active) {
-        last_time = QDateTime::currentMSecsSinceEpoch();
-        shift = delta > 1.5 ? -1 : delta < -1.5 ? 1 : 0;
-      }
-      int64_t cur_time = QDateTime::currentMSecsSinceEpoch();
-      if (cur_time - last_time > 100)
-        active = true;
-      else
-        active = false;
-    } else {
-      shift = -delta / 80.0;
+  static bool active = true;
+  static int64_t last_time;
+  if (event->source() == Qt::MouseEventSynthesizedBySystem) {
+    if (active) {
+      last_time = QDateTime::currentMSecsSinceEpoch();
+      shift = delta > 1.5 ? -1 : delta < -1.5 ? 1 : 0;
     }
+    int64_t cur_time = QDateTime::currentMSecsSinceEpoch();
+    if (cur_time - last_time > 100)
+      active = true;
+    else
+      active = false;
+  } else {
+    shift = -delta / 80.0;
+  }
 #else
-    shift = delta / 80.0;
+  shift = delta / 80.0;
 #endif
 
-    // Same coordinate fix as mouse_press: DsoSignal::mouse_wheel uses
-    // get_y() (absolute) for hit-test rects, but pos is viewport-relative.
-    const int vOff_wheel = (_view.get_work_mode() != DSO) ? _view.get_vOffset() : 0;
-    const QPoint pos_abs = pos + QPoint(0, vOff_wheel);
+  // Same coordinate fix as mouse_press: DsoSignal::mouse_wheel uses
+  // get_y() (absolute) for hit-test rects, but pos is viewport-relative.
+  const int vOff_wheel = (_view.get_work_mode() != DSO) ? _view.get_vOffset() : 0;
+  const QPoint pos_abs =
+      event->position().toPoint() + QPoint(0, vOff_wheel);
 
-    for (auto t : traces) {
-      if (t->mouse_wheel(width(), pos_abs, shift))
-        break;
+  for (auto t : traces) {
+    if (t->mouse_wheel(width(), pos_abs, shift)) {
+      event->accept();
+      update();
+      return;
     }
-
-    update();
   }
+
+  scroll_vertical();
+  event->accept();
 }
 
 void Header::changeName(QMouseEvent *event) {
