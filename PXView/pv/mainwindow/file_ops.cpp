@@ -219,8 +219,10 @@ bool MainWindowFileOps::reload_file_into_context(pv::TabContext *ctx) {
           },
           decoders);
       ctx->clear_pending_decoders();
-      if (auto *v = ctx->view())
+      if (auto *v = ctx->view()) {
+        v->reanchor_decoders_from_stacks();
         v->update_all_trace_postion();
+      }
     }
 
     pxv_info("reload_file_into_context: reopened '%s' for tab '%s'",

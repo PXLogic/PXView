@@ -632,6 +632,55 @@ void ViewSignalSync::apply_decoder_layout_from_document() {
   }
 }
 
+void ViewSignalSync::reanchor_decoders_from_stacks() {
+  auto *doc = document_of(_view);
+  if (!doc)
+    return;
+
+  std::vector<Trace *> traces;
+  _view->get_traces(ALL_VIEW, traces);
+
+  std::vector<SignalOrderEntry> explicit_entries;
+  bool any = false;
+  for (auto *t : traces) {
+    auto *decode = t->as_decode();
+    if (!decode)
+      continue;
+    auto stack = decode->decoder();
+    if (!stack)
+      continue;
+    any = true;
+    // 高度 hint 同样是在 DecodeTrace 创建之后才由 load_decoders 写回栈的。
+    if (stack->height_hint() > 0 &&
+        decode->get_own_height() != stack->height_hint())
+      decode->set_own_height(stack->height_hint());
+    const int key = decoder_ordinal_of(_view, t);
+    const int hint = stack->view_index_hint();
+    if (hint >= 0) {
+      // 保存过顺序（文件里的 view_index / 用户拖动后的 hint）：按保存值恢复，
+      // 覆盖首次 normalize 在无探针时写进模型的临时底部序号。
+      t->set_view_index(hint);
+      SignalOrderEntry e;
+      e.kind = SignalKind::Decoder;
+      e.channel_index = key;
+      e.view_index = hint;
+      e.id = static_cast<int>(explicit_entries.size());
+      explicit_entries.push_back(e);
+    } else {
+      // 没有保存顺序：清掉模型里的临时底部序号，按绑定通道重新锚定。
+      t->set_view_index(-1);
+      doc->layout_model().reset_decoder_view_index(key);
+    }
+  }
+  if (!any)
+    return;
+
+  if (!explicit_entries.empty())
+    doc->layout_model().apply_explicit_order(explicit_entries);
+
+  _view->signals_changed(nullptr);
+}
+
 void ViewSignalSync::rebuild_signals_from_config(
     const pv::data::SignalConfig &config) {
   // Re-entrancy guard: if a nested broadcast (e.g. DeviceOptionsUpdated

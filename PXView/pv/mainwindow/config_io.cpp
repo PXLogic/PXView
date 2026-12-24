@@ -837,6 +837,10 @@ bool MainWindowConfigIO::load_config_from_json(QJsonDocument &doc, bool &haveDec
               return dock->add_protocol_by_id(id, stacked_ok, subs);
           },
           deArray);
+      // 探针与保存的顺序是在 add_protocol 之后才恢复的；重新锚定一次，
+      // 否则首次 normalize 会把解码行按“无绑定”排到最底部并永久固化。
+      if (auto *v = _wnd->current_view())
+        v->reanchor_decoders_from_stacks();
       _wnd->current_view()->update_all_trace_postion();
     }
   }
@@ -1312,6 +1316,8 @@ void MainWindowConfigIO::load_demo_decoder_config(QString optname) {
             return dock->add_protocol_by_id(id, stacked_ok, subs);
         },
         deArray);
+    if (auto *v = _wnd->current_view())
+      v->reanchor_decoders_from_stacks();
   }
 
   _wnd->current_view()->update_all_trace_postion();

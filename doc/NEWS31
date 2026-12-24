@@ -19,6 +19,7 @@ PXView V1.6.9
 * Viewport::measure() 增加 LogicSignal::has_measure_data() 热路径守卫，未采集/未打开文件而无数据时直接跳过整轮 measure/edges/edge 调用（原实现每通道每帧、鼠标移动 60Hz 都走失败分支），结果状态与返回 false 一致。
 
 【问题修复】
+* 修复关闭重新打开后解码行总是掉到最底部：恢复流程 StoreSession::load_decoders 先创建 DecodeTrace（此时探针尚未恢复），首次 normalize 把解码行当“无锚点”排到末尾并写进布局模型，之后恢复探针与保存的 view_index hint 也不再生效；现新增 View::reanchor_decoders_from_stacks() 在 load_decoders 之后按栈上的 hint（有保存顺序则恢复原位置，否则清掉临时底部序号按绑定通道重新锚定）重排一次，并同步恢复解码行高度 hint。
 * 修复解码行表头通道号显示为 0 而不是绑定通道：DecodeTrace 构造时把解码器序号（首个恒为 0）写进 _index_list，静默/自动添加解码器、会话恢复或 MCP 绑定探针时未经过选项对话框的 set_index_list；现新增 sync_bound_channels()，构造时与每次绘制表头前从根解码器真实绑定的探针刷新通道号列表（排序去重，支持 0-7/0,3 形式）。
 * 修复毛刺滤波浮窗跨 DPI 时飘到屏幕顶部（只剩底部两行可见）：Windows 混合 DPI（2K 主屏 + 1080p 副屏）下 Qt 的屏幕几何原点与全局坐标口径不一致，原实现用 mapToGlobal + availableGeometry 钳制会算出负 Y；现改为在 View 局部逻辑坐标内钳制，并在显示前把弹窗绑定到宿主窗口当前屏幕、跨屏后重新贴回锚点，同时修正表头滚动时锚点未扣 vOffset 的偏移。新增 test_popup_position 回归用例（已双向验证）。
 * 左侧通道表头区域支持鼠标滚轮上下滚动通道列表（与右侧波形区滚轮缩放形成对照）：滚轮在表头空白/通道行处滚动列表，DSO/数学通道旋钮区域仍保留滚轮调档，Shift+滚轮行为不变。

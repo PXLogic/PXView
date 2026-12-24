@@ -125,6 +125,10 @@ public:
   // --- 解码器增删 ------------------------------------------------------
   void decoder_remove_at(int index);
   void clear_decoder_layout();
+  // 清除单个解码行的显式顺序（置 -1），让下一次 normalize() 按绑定通道
+  // 重新锚定。用于恢复窗口：DecodeTrace 创建时探针还没恢复，首次 normalize
+  // 把解码行当“无锚点”排到最底部并写进模型，之后就被当成显式顺序冻结。
+  void reset_decoder_view_index(int decoder_index);
 
 private:
   static bool channel_key_for(const SignalOrderEntry &entry,

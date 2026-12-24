@@ -673,6 +673,12 @@ public:
     return _signal_sync->capture_decoder_layout();
   }
 
+  /** 解码器恢复收尾（load_decoders 之后调用）：按栈上保存的顺序 hint 或
+   *  绑定通道重新锚定解码行，修正恢复期间“无探针 normalize”造成的沉底。 */
+  void reanchor_decoders_from_stacks() {
+    _signal_sync->reanchor_decoders_from_stacks();
+  }
+
   /**
    * Handler for the Core-layer signals_changed event.
    * Incrementally updates _own_signals to match the Core's SignalModel

@@ -396,6 +396,8 @@ void SessionEventDispatcher::on_current_device_changed(const pv::interface::Curr
                 return dock->add_protocol_by_id(id, stacked_ok, subs);
             },
             deArray);
+        if (pv::view::View *v = safe_current_view())
+          v->reanchor_decoders_from_stacks();
       }
     }
 

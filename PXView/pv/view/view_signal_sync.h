@@ -81,6 +81,12 @@ public:
   // 应用：rebuild 恢复路径在 signals_changed() 前把 tab 文档的解码器布局
   // 写回解码轨道（与信号 view_index/own_height 恢复同一时机）。
   void apply_decoder_layout_from_document();
+  // 会话/文件恢复收尾：StoreSession::load_decoders 先经 add_protocol 创建
+  // DecodeTrace（此时探针还没恢复、首次 normalize 会把解码行排到最底部并
+  // 写进布局模型），之后才恢复探针与 view_index hint。本方法在恢复完成后
+  // 按栈上的真实状态重来一次：hint >= 0 用保存的顺序覆盖模型；hint < 0 清掉
+  // 临时底部序号，让 normalize 按绑定通道重新锚定。
+  void reanchor_decoders_from_stacks();
 
   // -- incremental signal-change events --------------------------------
   void on_signals_changed();

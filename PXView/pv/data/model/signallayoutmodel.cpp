@@ -181,5 +181,11 @@ void SignalLayoutModel::clear_decoder_layout() {
   _decoders.clear();
 }
 
+void SignalLayoutModel::reset_decoder_view_index(int decoder_index) {
+  auto it = _decoders.find(decoder_index);
+  if (it != _decoders.end())
+    it->second.view_index = -1;
+}
+
 } // namespace data
 } // namespace pv
