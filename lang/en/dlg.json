@@ -29,7 +29,7 @@
     },
     {
         "id": "IDS_DLG_MCP_DEVELOPER_DESC",
-        "text": "Run the command below in your terminal to connect your AI tool to PXView."
+        "text": "Click \"Auto-configure\" to write PXView into your AI tool's config file, or copy the command below and run it in a terminal."
     },
     {
         "id": "IDS_DLG_MCP_RESTART",
@@ -62,6 +62,58 @@
     {
         "id": "IDS_DLG_MCP_COPY",
         "text": "Copy"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG",
+        "text": "Auto-configure"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_ALL",
+        "text": "One-click configure detected AI tools"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_TIP_WRITE",
+        "text": "Write config file: %1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_TIP_DONE",
+        "text": "Configured: %1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_TIP_MISSING",
+        "text": "Not detected. Install the tool first, or copy the command below."
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_WRITTEN",
+        "text": "Written to %1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_ALREADY",
+        "text": "Already configured"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_FAILED",
+        "text": "Failed: %1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_NONE",
+        "text": "No installed AI tool detected."
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_REVERT",
+        "text": "One-click revert config (remove pxview)"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_TIP_REVERT",
+        "text": "Remove the pxview entry PXView added to each AI tool's config (other settings are kept)"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_REMOVED",
+        "text": "Removed %1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_NOT_CONFIGURED",
+        "text": "Nothing to revert"
     },
     {
         "id": "IDS_DLG_LOG_NO_FILE",

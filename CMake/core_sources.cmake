@@ -84,6 +84,8 @@ set(PXVIEW_CORE_SOURCES
     PXView/pv/mcp/mcp_server.cpp
     PXView/pv/mcp/mcp_serializers.cpp
     PXView/pv/mcp/mcp_tool_registry.cpp
+    # One-click "connect my AI tool" writers for Claude Code / Codex / OpenCode
+    PXView/pv/mcp/mcp_agent_config.cpp
     # NOTE: utility/*.cpp live in PXView/pv/utility/CMakeLists.txt (pxview-utility STATIC lib)
     # NOTE: config/*.cpp live in PXView/pv/config/CMakeLists.txt (pxview-config STATIC lib)
 )

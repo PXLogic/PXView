@@ -1841,7 +1841,8 @@ QWidget#RibbonBottomLine {
 #dock_protocol_scroll,
 #dock_device_options_scroll,
 #dock_search_combo_scroll,
-#dock_search_scroll
+#dock_search_scroll,
+#dock_mcp_scroll
 {
     border: none;
     background: transparent;

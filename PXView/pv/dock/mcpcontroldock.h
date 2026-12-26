@@ -12,6 +12,8 @@
 #include <QList>
 #include <QWidget>
 #include "pv/ui/uimanager.h"
+#include "pv/mcp/mcp_agent_config.h"
+#include "pv/widgets/smoothscrollarea.h"
 
 class QLabel;
 class QPushButton;
@@ -24,7 +26,10 @@ namespace api { class McpTransport; }
 
 namespace dock {
 
-class McpControlDock : public QWidget, public IUiWindow
+// Scrollable like the other dock pages (Protocol/Measure/Function…): the
+// content keeps its natural height and the panel scrolls instead of squeezing
+// widgets when the drawer is short.
+class McpControlDock : public pv::widgets::SmoothScrollArea, public IUiWindow
 {
     Q_OBJECT
 
@@ -38,11 +43,21 @@ private slots:
     void on_open_web_console();
     void on_restart_mcp();
     void on_copy_command();
+    void on_autoconfig_agent();
+    void on_autoconfig_all();
+    void on_autoconfig_revert();
 
 private:
+    struct AgentAutoConfigButton {
+        QString agent_id;
+        QPushButton *button = nullptr;
+    };
+
     void setup_ui();
-    void add_command_row(QVBoxLayout *parent_layout, const QString &tool_name,
-                         const QString &command);
+    void add_command_row(QVBoxLayout *parent_layout, const QString &agent_id,
+                         const QString &tool_name, const QString &command);
+    void refresh_autoconfig_buttons();
+    void show_autoconfig_results(const QList<pv::mcp::AgentConfigResult> &results);
     pv::api::McpTransport* get_mcp_transport() const;
     int get_mcp_port() const;
     void retranslateUi();
@@ -53,6 +68,7 @@ private:
     void UpdateFont() override;
 
     AppControl *_app;
+    QWidget *_content = nullptr;
     QLabel *_status_label;
     QLabel *_address_label;
     QPushButton *_btn_open_web;
@@ -61,6 +77,10 @@ private:
     QLabel *_section1_desc = nullptr;
     QLabel *_section2_title = nullptr;
     QLabel *_section2_desc = nullptr;
+    QPushButton *_btn_autoconfig_all = nullptr;
+    QPushButton *_btn_autoconfig_revert = nullptr;
+    QLabel *_autoconfig_result_label = nullptr;
+    QList<AgentAutoConfigButton> _agent_autoconfig_btns;
     QLabel *_section3_title = nullptr;
     QLabel *_section3_desc = nullptr;
     QPushButton *_copy_prompt_btn = nullptr;

@@ -29,7 +29,7 @@
     },
     {
         "id": "IDS_DLG_MCP_DEVELOPER_DESC",
-        "text": "在终端中运行以下命令，将 AI 工具连接到 PXView。"
+        "text": "点击“一键配置”自动写入配置文件，或在终端中运行以下命令手动连接 AI 工具。"
     },
     {
         "id": "IDS_DLG_MCP_RESTART",
@@ -62,6 +62,58 @@
     {
         "id": "IDS_DLG_MCP_COPY",
         "text": "复制"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG",
+        "text": "自动配置"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_ALL",
+        "text": "一键配置已检测到的 AI 工具"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_TIP_WRITE",
+        "text": "写入配置文件：%1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_TIP_DONE",
+        "text": "已配置：%1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_TIP_MISSING",
+        "text": "未检测到该工具，请先安装，或复制下方命令手动配置"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_WRITTEN",
+        "text": "已写入 %1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_ALREADY",
+        "text": "已配置，无需改动"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_FAILED",
+        "text": "配置失败：%1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_NONE",
+        "text": "未检测到已安装的 AI 工具"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_REVERT",
+        "text": "一键还原配置（移除已写入的 pxview）"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_TIP_REVERT",
+        "text": "移除各 AI 工具配置文件中由 PXView 写入的 pxview 条目（其它配置保留）"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_REMOVED",
+        "text": "已移除 %1"
+    },
+    {
+        "id": "IDS_DLG_MCP_AUTOCONFIG_NOT_CONFIGURED",
+        "text": "未配置，无需还原"
     },
     {
         "id": "IDS_DLG_LOG_NO_FILE",
