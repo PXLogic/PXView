@@ -87,6 +87,7 @@ private slots:
   void DecoderRemoveShiftsKeys();
   void UntrackedKindPassesThrough();
   void GroupingFollowsNormalizedModelOrder();
+  void BoundLogicChannelsRemainFreelyReorderable();
 };
 
 void TestSignalLayoutModel::NormalizeAssignsOrderAndStoresInModel() {
@@ -416,6 +417,73 @@ void TestSignalLayoutModel::GroupingFollowsNormalizedModelOrder() {
   QCOMPARE(normalized.front().view_index, 0);
   QCOMPARE(normalized[1].channel_index, 0);
   QCOMPARE(normalized[1].view_index, 1);
+}
+
+void TestSignalLayoutModel::BoundLogicChannelsRemainFreelyReorderable() {
+  // issue #22 场景：A0~A15 整组作为 Parallel 解码输入。旧实现把绑定通道与
+  // 解码行当硬块/强制连续，拖动组内通道会被拉回。现在顺序只认显式值，
+  // 绑定关系仅用于新解码行默认锚定与视觉分组。
+  SignalLayoutModel model;
+  std::vector<SignalOrderEntry> initial;
+  for (int ch = 0; ch < 16; ch++)
+    initial.push_back(logic_entry(ch));
+  initial.push_back(decoder_entry(0, -1, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+                                          12, 13, 14, 15}));
+  model.normalize(initial, true);
+  QCOMPARE(initial.back().kind, SignalKind::Decoder);
+  QCOMPARE(initial.back().view_index, 16);
+
+  // 模拟用户把 A3 拖到 A1 之后（组内重排）：显式顺序必须被完整保留，
+  // 不会被任何“解码器绑定通道必须连续/锚定”逻辑拉回。
+  std::vector<SignalOrderEntry> explicit_entries;
+  const std::vector<int> dragged_order = {0, 1, 3, 2, 4, 5, 6, 7, 8,
+                                          9, 10, 11, 12, 13, 14, 15};
+  for (std::size_t i = 0; i < dragged_order.size(); i++)
+    explicit_entries.push_back(logic_entry(dragged_order[i],
+                                           static_cast<int>(i)));
+  explicit_entries.push_back(decoder_entry(0, 16, {}));
+  model.apply_explicit_order(explicit_entries);
+
+  // View 重建后镜像值全为 -1，模型仍返回拖动后的顺序。
+  std::vector<SignalOrderEntry> rebuilt;
+  for (int ch = 0; ch < 16; ch++)
+    rebuilt.push_back(logic_entry(ch, -1));
+  rebuilt.push_back(decoder_entry(0, -1, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+                                          12, 13, 14, 15}));
+  model.normalize(rebuilt, true);
+  QCOMPARE(order_ids(rebuilt),
+           (std::vector<int>{0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+                             15, 0}));
+  QCOMPARE(rebuilt[16].kind, SignalKind::Decoder);
+  QCOMPARE(rebuilt[16].view_index, 16);
+
+  // 组内重排不拆组：A0~A15 仍连续成一段，解码行仍并入同一组。
+  auto groups = compute_signal_group_members(rebuilt);
+  QCOMPARE(groups.size(), std::size_t(1));
+  QCOMPARE(groups[0].size(), std::size_t(17));
+
+  // 再把 A3 拖到整列最顶部，同样允许且仍属同一视觉组。
+  std::vector<SignalOrderEntry> top_entries;
+  const std::vector<int> top_order = {3, 0, 1, 2, 4, 5, 6, 7, 8,
+                                      9, 10, 11, 12, 13, 14, 15};
+  for (std::size_t i = 0; i < top_order.size(); i++)
+    top_entries.push_back(
+        logic_entry(top_order[i], static_cast<int>(i)));
+  top_entries.push_back(decoder_entry(0, 16, {}));
+  model.apply_explicit_order(top_entries);
+  std::vector<SignalOrderEntry> rebuilt2;
+  for (int ch = 0; ch < 16; ch++)
+    rebuilt2.push_back(logic_entry(ch, -1));
+  rebuilt2.push_back(decoder_entry(0, -1, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+                                           12, 13, 14, 15}));
+  model.normalize(rebuilt2, true);
+  QCOMPARE(rebuilt2[0].channel_index, 3);
+  QCOMPARE(rebuilt2[0].kind, SignalKind::Logic);
+  QCOMPARE(rebuilt2[1].channel_index, 0);
+  QCOMPARE(rebuilt2[16].kind, SignalKind::Decoder);
+  auto groups2 = compute_signal_group_members(rebuilt2);
+  QCOMPARE(groups2.size(), std::size_t(1));
+  QCOMPARE(groups2[0].size(), std::size_t(17));
 }
 
 QTEST_MAIN(TestSignalLayoutModel)
