@@ -252,31 +252,20 @@ void DeviceOptionsDock::commit_channels() {
     uint64_t adc_ch = 0;
     const bool single_adc = (mode == ANALOG) &&
                             _device_agent->get_adc_channel(adc_ch);
-    int selected_analog = -1;
     if (single_adc) {
-      int analog_ordinal = 0;
-      int cb_index = 0;
-      for (const GSList *l = _device_agent->get_channels(); l; l = l->next) {
-        sr_channel *const probe = reinterpret_cast<sr_channel*>(l->data);
-        const int pt = probe ? channel_type(probe) : -1;
-        const bool has_box = !analog_only_list || pt == SR_CHANNEL_ANALOG;
-        if (pt == SR_CHANNEL_ANALOG) {
-          if (selected_analog < 0 &&
-              cb_index < static_cast<int>(_probes_checkBox_list.size()) &&
-              _probes_checkBox_list.at(cb_index) &&
-              _probes_checkBox_list.at(cb_index)->isChecked())
-            selected_analog = analog_ordinal;
-          analog_ordinal++;
+      // In ANALOG mode the list contains only analog inputs in driver order.
+      for (size_t i = 0; i < _probes_checkBox_list.size(); ++i) {
+        const auto &box = _probes_checkBox_list[i];
+        if (box && box->isChecked()) {
+          adc_ch = i;
+          break;
         }
-        if (has_box)
-          cb_index++;
       }
-      if (selected_analog < 0)
-        selected_analog = static_cast<int>(adc_ch);
-      if (static_cast<uint64_t>(selected_analog) != adc_ch) {
-        _device_agent->set_adc_channel(static_cast<uint64_t>(selected_analog));
-        pxv_dbg("commit_channels: SR_CONF_ADC_CHANNEL -> %d (single ADC)",
-                 selected_analog);
+      if (!_device_agent->set_adc_channel(adc_ch)) {
+        pxv_warn("Failed to select ADC input %llu",
+                 static_cast<unsigned long long>(adc_ch));
+        refresh_channel_checks();
+        return;
       }
     }
 
@@ -308,7 +297,7 @@ void DeviceOptionsDock::commit_channels() {
       index++;
       bool want = box ? box->isChecked() : false;
       if (single_adc && probe_type == SR_CHANNEL_ANALOG) {
-        want = (analog_ordinal == selected_analog);
+        want = (static_cast<uint64_t>(analog_ordinal) == adc_ch);
         if (box && box->isChecked() != want)
           box->setChecked(want);
       }
@@ -1013,7 +1002,6 @@ void DeviceOptionsDock::channel_checkbox_clicked(QCheckBox *sc) {
             if (box && box != sc)
               box->setChecked(false);
           }
-          _device_agent->set_adc_channel(static_cast<uint64_t>(analog_ordinal));
         } else {
           // 不允许全部取消：硬件 ADC 始终需要一路输入
           sc->setChecked(true);

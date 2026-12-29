@@ -303,30 +303,24 @@ GVariant* DeviceOptions::config_getter(int key)
 
 void DeviceOptions::config_setter(int key, GVariant* value)
 {
-const bool ok = _device_agent->set_config(key, value);
-if (ok && key == SR_CONF_NUM_LOGIC_CHANNELS && _session) {
-// SLogic packing changes active sr_channel objects; rebuild signal UI.
-_session->reload();
-}
-	/* 参考 WeActStudio.U3LogicAnalyzer channels.cpp::on_adc_channel_changed：
-	 * 硬件 ADC 一次只能采一路，用户改 SR_CONF_ADC_CHANNEL 时同步互斥启用
-	 * 对应模拟通道，否则驱动采 A1 而 UI 仍在 A0 上显示（或两路同显错乱）。 */
-	if (ok && key == SR_CONF_ADC_CHANNEL && _session &&
-	    g_variant_is_of_type(value, G_VARIANT_TYPE_UINT64)) {
-		const uint64_t adc_ch = g_variant_get_uint64(value);
-		int analog_ordinal = 0;
-		for (GSList *l = _device_agent->get_channels(); l; l = l->next) {
-			sr_channel *probe = reinterpret_cast<sr_channel*>(l->data);
-			if (!probe || probe->type != SR_CHANNEL_ANALOG)
-				continue;
-			const bool want = (static_cast<uint64_t>(analog_ordinal) == adc_ch);
-			sr_dev_channel_enable(probe, want);
-			if (auto m = _session->get_signal_by_index(probe->index))
-				m->set_enabled(want);
-			analog_ordinal++;
-		}
-		_session->broadcast_async<interface::DeviceOptionsUpdated>({});
-	}
+    if (key == SR_CONF_ADC_CHANNEL && _device_agent->get_work_mode() == ANALOG) {
+        if (!value || !g_variant_is_of_type(value, G_VARIANT_TYPE_UINT64) ||
+            !_device_agent->set_adc_channel(g_variant_get_uint64(value))) {
+            pxv_warn("Failed to select ADC input");
+            return;
+        }
+        if (_session) {
+            _session->apply_device_options();
+            _session->broadcast_async<interface::DeviceOptionsUpdated>({});
+        }
+        return;
+    }
+
+    const bool ok = _device_agent->set_config(key, value);
+    if (ok && key == SR_CONF_NUM_LOGIC_CHANNELS && _session) {
+        // SLogic packing changes active sr_channel objects; rebuild signal UI.
+        _session->reload();
+    }
 	/* 双向同步：DeviceOptionsDock 的"触发前采样比例"与 TriggerDock 的"触发位置"
 	 * 写的是同一个驱动键 SR_CONF_CAPTURE_RATIO。采集启动时
 	 * sync_trigger_to_libsigrok() 无条件用 Core TriggerConfig.trigger_pos()

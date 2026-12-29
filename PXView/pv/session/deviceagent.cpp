@@ -75,10 +75,6 @@ ds_device_handle DeviceAgent::set_file_device(struct sr_dev_inst *sdi, const QSt
 {
     if (!sdi)
         return NULL_HANDLE;
-    // Capture the real on-disk path. It cannot be re-derived from the sdi
-    // (SR_CONF_SESSIONFILE is SET-only in the virtual-session driver), so we
-    // store it here and publish it via _path in update().
-    _file_path = name;
     // A new file: its rate is unknown until the import publishes it (from the
     // import options and/or the module's SR_DF_META).
     _file_samplerate = 0;
@@ -98,7 +94,9 @@ ds_device_handle DeviceAgent::set_file_device(struct sr_dev_inst *sdi, const QSt
     // 阶段4：注册到 DeviceManager（稳定 handle 发放：scanned_count + 单调
     // 递增序号，与列表位置解耦——位置式 handle 在 release 擦除活跃 sdi 后
     // 错位，曾导致关闭文件重开时选中越界/选错设备）。
-    return _dev_mgr.register_file_device(sdi);
+    // SR_CONF_SESSIONFILE is set-only. Remember the path per registration
+    // so switching back to an older file also restores its own metadata.
+    return _dev_mgr.register_file_device(sdi, QFileInfo(name).absoluteFilePath());
 }
 
 void DeviceAgent::set_file_samplerate(uint64_t samplerate)
@@ -650,7 +648,7 @@ void DeviceAgent::update()
     // path() returns the real .pxl/.sr location. This is what config_io uses
     // to read the "session"/"decoders" entries (decoder track restore on open).
     if (_dev_type == DEV_TYPE_FILELOG)
-        _path = _file_path;
+        _path = file_path(_dev_handle);
 }
 
 void DeviceAgent::set_datafeed_callback(sr_datafeed_callback cb, void *user_data)
@@ -1732,11 +1730,49 @@ bool DeviceAgent::get_adc_channel(uint64_t &channel)
     return true;
 }
 
+bool DeviceAgent::analog_ordinal(int probe_index, uint64_t &ordinal)
+{
+    ordinal = 0;
+    for (const GSList *l = get_channels(); l; l = l->next) {
+        const auto *probe = static_cast<const sr_channel *>(l->data);
+        if (!probe || probe->type != SR_CHANNEL_ANALOG)
+            continue;
+        if (probe->index == probe_index)
+            return true;
+        ++ordinal;
+    }
+    return false;
+}
+
 bool DeviceAgent::set_adc_channel(uint64_t channel)
 {
-    if (!_dev_handle)
+    uint64_t previous = 0;
+    if (get_work_mode() != ANALOG || !get_adc_channel(previous))
         return false;
-    return set_config_uint64(SR_CONF_ADC_CHANNEL, channel);
+
+    std::vector<sr_channel *> inputs;
+    for (const GSList *l = get_channels(); l; l = l->next) {
+        auto *probe = static_cast<sr_channel *>(l->data);
+        if (probe && probe->type == SR_CHANNEL_ANALOG)
+            inputs.push_back(probe);
+    }
+    if (channel >= inputs.size())
+        return false;
+    if (previous != channel && !set_config_uint64(SR_CONF_ADC_CHANNEL, channel))
+        return false;
+
+    // The driver's selector is authoritative at acquisition start. Keep
+    // probes consistent even when a restored profile enabled both inputs.
+    for (auto *probe : inputs) {
+        if (sr_dev_channel_enable(probe, probe == inputs[channel]) != SR_OK) {
+            if (previous != channel && !set_config_uint64(SR_CONF_ADC_CHANNEL, previous))
+                pxv_err("Failed to restore ADC selector");
+            for (size_t i = 0; i < inputs.size(); ++i)
+                sr_dev_channel_enable(inputs[i], i == previous);
+            return false;
+        }
+    }
+    return true;
 }
 
 bool DeviceAgent::set_config_uint64(int key, uint64_t value, const sr_channel *ch, const sr_channel_group *cg)

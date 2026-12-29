@@ -61,6 +61,10 @@ public:
     virtual GSList *get_channels() = 0;
     virtual bool enable_probe(const sr_channel *probe, bool enable) = 0;
 
+    // Optional single-input ADC. Values are analog ordinals, not probe indices.
+    virtual bool get_adc_channel(uint64_t &) { return false; }
+    virtual bool set_adc_channel(uint64_t) { return false; }
+
     // --- Typed config get/set (subset used by data layer) ---
     virtual bool get_config_string(int key, QString &value,
                                    const sr_channel *ch = nullptr,

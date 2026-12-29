@@ -761,7 +761,8 @@ void DockManager::update_toolbar_view_status() {
      * kept replaying the old file and thought the new capture was broken.
      * Make the state visible right on the button and in its tooltip. */
     const bool is_replay = _wnd->device_agent() &&
-                           _wnd->device_agent()->is_file();
+                           _wnd->device_agent()->is_file() &&
+                           !_wnd->device_agent()->is_input_module();
     const bool cn = AppConfig::Instance().IsLangCn();
     _side_bar->setItemTextOverride(_wnd->SIDEBAR_RUNSTOP,
         is_replay ? (cn ? QStringLiteral("回放") : QStringLiteral("Replay"))

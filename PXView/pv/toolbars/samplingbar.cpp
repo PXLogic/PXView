@@ -1463,15 +1463,8 @@ void SamplingBar::update_device_list() {
 
   _device_selector->clear();
 
-  /* Opening a .pxl registers a new virtual-session device whose name is the
-   * file name — and saved files begin with the hardware's "<vendor> <model>"
-   * prefix, so the selector filled up with look-alike logic analyzers.
-   * get_device_list() marks those entries with [回放]/[Replay]; collapse
-   * identical replay entries HERE, in the UI layer, because API consumers
-   * index the raw array 1:1 against scanned_sdi()/file_devices().
-   * Must stay in sync with the prefix in SigSession::get_device_list(). */
-  const QString replay_prefix = AppConfig::Instance().IsLangCn()
-      ? QStringLiteral("[回放] ") : QStringLiteral("[Replay] ");
+  // Collapse only repeat registrations of the same path. The displayed
+  // basename can be truncated or shared by files in different directories.
   QHash<QString, int> replay_item_index;
   int ui_index = 0;
   int ui_selected = -1;
@@ -1481,10 +1474,10 @@ void SamplingBar::update_device_list() {
     const QString name = QString(p->name);
     const QVariant handle_data =
         QVariant::fromValue((unsigned long long)p->handle);
-    const bool is_replay = name.startsWith(replay_prefix);
+    const QString path = _device_agent ? _device_agent->file_path(p->handle) : QString();
 
-    if (is_replay) {
-      auto found = replay_item_index.constFind(name);
+    if (!path.isEmpty()) {
+      auto found = replay_item_index.constFind(path);
       if (found != replay_item_index.constEnd()) {
         // The active registration must stay reachable in the selector.
         if (i == select_index) {
@@ -1497,8 +1490,10 @@ void SamplingBar::update_device_list() {
     }
 
     _device_selector->addItem(name, handle_data);
-    if (is_replay)
-      replay_item_index.insert(name, ui_index);
+    if (!path.isEmpty()) {
+      replay_item_index.insert(path, ui_index);
+      _device_selector->setItemData(ui_index, path, Qt::ToolTipRole);
+    }
     if (i == select_index) {
       cur_dev_handle = p->handle;
       ui_selected = ui_index;

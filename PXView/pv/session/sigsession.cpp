@@ -1375,11 +1375,6 @@ struct ds_device_base_info *SigSession::get_device_list(int &out_count,
   // 时 actived_index 越界（设备列表不选中）且下拉框选中会 set_device 到
   // 错误的设备。0 = 查询失败（与 NULL_HANDLE 哨兵一致，UI 端不可选）。
   //
-  // 文件设备的 sdi->model 是 .pxl 文件名，而保存文件名以 "<vendor> <model>-DAQ-..."
-  // 开头，与真实硬件 "CH32H417 CH32H417 Logic Analyzer" 极易混淆；且每次打开
-  // 文件都会 register_file_device() 一个新 sdi，下拉框会不断堆积同名项。
-  // 这里只改「展示列表」：给文件项加显式回放前缀、按文件名去重，注册表与
-  // handle 生命周期完全不动。
   // A file device's sdi->model is the .pxl file name, which starts with the
   // "<vendor> <model>-DAQ-..." prefix of the real hardware. Mark those
   // entries in the DISPLAY NAME only, so the device selector can tell a
@@ -1411,7 +1406,7 @@ struct ds_device_base_info *SigSession::get_device_list(int &out_count,
     } else {
       name_buf = "device-" + std::to_string(i);
     }
-    if (i >= scanned_count)
+    if (i >= scanned_count && sr_dev_inst_driver_get(all_sdi[i]))
       name_buf = replay_prefix + name_buf;
     const size_t name_cap = sizeof(entry->name) - 1;
     const size_t name_n = name_buf.size() < name_cap ? name_buf.size() : name_cap;
@@ -2871,12 +2866,10 @@ void SigSession::on_rev_end_packet() {
            _state->device_agent().get_work_mode(),
            _capture_manager->is_stream_mode(),
            _capture_manager->is_single_mode());
-  // MSO (Mixed Signal Oscilloscope) includes logic channels — decoders
-  // and the capture→copy→decode pipeline must run in MSO just as in LOGIC.
-  // This matches is_logic_rendering_mode() (view.cpp) and the existing
-  // LOGIC||MSO merges in switch_work_mode / get_ring_sample_count.
+  // ANALOG also needs the completed snapshot and timeline in its owner
+  // document before the view switches from live to stopped data.
   int cur_mode = _state->device_agent().get_work_mode();
-  if (cur_mode == LOGIC || cur_mode == MSO) {
+  if (cur_mode == LOGIC || cur_mode == MSO || cur_mode == ANALOG) {
     bool bAddDecoder = false;
     bool bSwapBuffer = false;
 
@@ -3020,7 +3013,8 @@ void SigSession::on_rev_end_packet() {
     // 采集完成后自动重新应用毛刺滤波(若用户启用了 auto-apply)。
     // 判定条件与"锁内取配置拷贝、出锁再提交"的纪律统一在
     // FilterProcessor::auto_apply_saved_filter() 里，两条采集完成路径共用。
-    _filter_processor->auto_apply_saved_filter();
+    if (cur_mode != ANALOG)
+      _filter_processor->auto_apply_saved_filter();
 
     if (is_repeat_mode()) {
       _repeat_wait_decode =
@@ -3807,51 +3801,22 @@ bool SigSession::copy_data_to_document(data::SessionDocument *doc) {
   // 此处不设 Live 期 Tripwire（原 Tripwire 在正常路径上每次必触发，已删）。
 
   doc->set_samplerate(_state->view_data()->_cur_snap_samplerate);
-  // 修复（切回旧 tab 波形被缩放消失）：流模式下 _cur_samplelimits 是 ring
-  // 容量（如 2.5e9），而非实际采集样本数。若直接写入文档，切回该 tab 时
-  // auto_set_max_scale 会按 ring 容量计算 maxscale，把实际 1s 的波形缩放到
-  // 几乎不可见。改为使用逻辑快照的实际样本数。
-  uint64_t actual_limits = _state->view_data()->_cur_samplelimits;
-  const bool replaying_file = _state->device_agent().is_file();
-  uint64_t logic_cnt = 0;
-  if (auto *logic = _state->view_data()->get_logic())
-    logic_cnt = logic->get_sample_count();
-  if (logic_cnt > 0) {
-    actual_limits = logic_cnt;
-  } else if (auto *analog = _state->view_data()->get_analog()) {
-    // ANALOG/数据记录仪模式没有 logic 样本。文档时间轴若仍用配置的
-    // samplelimits（所选时长/ring 容量），切 tab 或 auto_set_max_scale()
-    // 会按错误长度铺屏，表现为保存后重开只剩几毫秒的波形。
-    // 与 LOGIC 分支同理，按模拟快照实际落地样本数收敛。
-    uint64_t cnt = analog->get_sample_count();
-    if (cnt > 0)
-      actual_limits = cnt;
+  // Only a session driver can provide a recording length. Input modules
+  // (VCD/CSV/binary) are also file devices, but get_sample_limit() would
+  // substitute the application default when the driver limit is absent.
+  auto &device = _state->device_agent();
+  uint64_t actual_limits = device.is_file() && !device.is_input_module()
+                               ? device.get_driver_sample_limit()
+                               : 0;
+  if (!actual_limits) {
+    auto *data = _state->view_data();
+    if (auto *logic = data->get_logic())
+      actual_limits = logic->get_sample_count();
+    if (!actual_limits && data->get_analog())
+      actual_limits = data->get_analog()->get_sample_count();
+    if (!actual_limits)
+      actual_limits = data->_cur_samplelimits;
   }
-
-  // 文件设备（.pxl 回放）绝不能用"当前已落地样本数"当文档时间轴：
-  // virtual-session 是分块渐进推送的，加载 / 切 tab / 重复 Start collect
-  // 时会在只读了寥寥几个 A-0/N 块（实测 131072 或 524288 样本）后就发
-  // 一次 SR_DF_END，进而触发本函数把 doc->_samplelimits 钉死在那个进度上。
-  // 之后快照缓冲仍会被后续块继续填充（get_samples() 能读到大索引），但
-  // ViewDataSync::capture_init() / auto_set_max_scale() / limit_scale_offset()
-  // 用的是 document_snapshot_source()->cur_sampletime()，于是 ruler 与波形
-  // 只到 131072/20MHz = 6.55ms，且 maxscale 被限死，缩放也出不去 —— 即
-  // 用户反馈的"打开保存文件后只有 6.5ms 波形，缩放没有更多数据"。
-  // header 的 total samples 才是文件真实长度（与 datafeedparser.cpp 的
-  // SR_DF_END 分支同理，那里只对实时采集做收敛）。
-  if (replaying_file) {
-    const uint64_t header_samples = _state->device_agent().get_sample_limit();
-    if (header_samples > 0)
-      actual_limits = header_samples;
-  }
-  pxv_dbg("copy_data_to_document: doc samplelimits=%llu (file=%d, "
-           "configured=%llu, logic_cnt=%llu, analog_cnt=%llu)",
-           (unsigned long long)actual_limits, replaying_file ? 1 : 0,
-           (unsigned long long)_state->view_data()->_cur_samplelimits,
-           (unsigned long long)logic_cnt,
-           (unsigned long long)(_state->view_data()->get_analog()
-                                    ? _state->view_data()->get_analog()->get_sample_count()
-                                    : 0));
   doc->set_samplelimits(actual_limits);
   doc->set_trigger_pos(_state->view_data()->_trig_pos);
 

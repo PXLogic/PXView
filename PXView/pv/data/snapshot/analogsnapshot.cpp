@@ -775,18 +775,6 @@ SampleSpan AnalogSnapshot::span(uint32_t channel, uint64_t start,
 
     const uint64_t stride = static_cast<uint64_t>(_unit_bytes) * _channel_num;
 
-    // 限量诊断：读取侧布局。与 ANALOG_WRITE 的 dst_stride 对照即可判断
-    // 写入/读取是否用了同一套通道布局（两者不一致就是波形错位的直接原因）。
-    static int s_span_log = 0;
-    if (s_span_log++ < 3) {
-        pxv_dbg("ANALOG_SPAN ch=%u order=%d start=%llu read_stride=%llu "
-                 "ch_num=%u unit_bytes=%u capacity=%llu sample_count=%llu",
-                 channel, order, (unsigned long long)start,
-                 (unsigned long long)stride, _channel_num, _unit_bytes,
-                 (unsigned long long)_capacity,
-                 (unsigned long long)_sample_count);
-    }
-
     const uint8_t *const group = _data.get() + start * stride;
     s.group_base = group;
     s.data = group + static_cast<uint64_t>(order) * _unit_bytes;
