@@ -501,8 +501,17 @@ void DataFeedParser::data_feed_in(const struct sr_dev_inst *sdi,
 
     int mode = _state->device_agent().get_work_mode();
 
-    // Post a message to start all decode tasks.
-    if (mode == LOGIC) {
+    // Hardware can stop before reaching the configured duration. File
+    // replay can report an intermediate END before the entire file is read.
+    if (mode == ANALOG && !_state->device_agent().is_file()) {
+      const auto samples = cd->get_analog()->get_sample_count();
+      if (samples && samples < _coord->cur_samplelimits())
+        _coord->set_cur_samplelimits(samples);
+    }
+
+    // Publish the completed buffer through the main-thread document copy
+    // path. It emits CollectEnd and starts decoders once after the copy.
+    if (mode == LOGIC || mode == ANALOG) {
       _event_bus->broadcast_async<interface::RevEndPacket>({});
     } else {
       _state->frame_ended();
@@ -521,7 +530,7 @@ void DataFeedParser::data_feed_in(const struct sr_dev_inst *sdi,
       //  - MSO 模式：RevEndPacket 路径会在 copy_data_to_document +
       //    CopyToDocDone 之后由 on_event(CopyToDocDone) 启动解码器，故此处
       //    不再重复启动，避免重复 start_all_decode_tasks。
-      //  - DSO / ANALOG 模式：无 LOGIC 通道，不触发 RevEndPacket，此处直接
+      //  - DSO 模式：无 LOGIC 通道，不触发 RevEndPacket，此处直接
       //    启动解码器。
       // CaptureOwnerGuard 的释放 + EndCollectWork 广播由 SessionStopped 事件
       // 统一处理（在 DeviceAgent worker 线程的 sr_session_run() 返回后触发），

@@ -76,10 +76,6 @@ ds_device_handle DeviceAgent::set_file_device(struct sr_dev_inst *sdi, const QSt
 {
     if (!sdi)
         return NULL_HANDLE;
-    // Capture the real on-disk path. It cannot be re-derived from the sdi
-    // (SR_CONF_SESSIONFILE is SET-only in the virtual-session driver), so we
-    // store it here and publish it via _path in update().
-    _file_path = name;
     // A new file: its rate is unknown until the import publishes it (from the
     // import options and/or the module's SR_DF_META).
     _file_samplerate = 0;
@@ -99,7 +95,9 @@ ds_device_handle DeviceAgent::set_file_device(struct sr_dev_inst *sdi, const QSt
     // 阶段4：注册到 DeviceManager（稳定 handle 发放：scanned_count + 单调
     // 递增序号，与列表位置解耦——位置式 handle 在 release 擦除活跃 sdi 后
     // 错位，曾导致关闭文件重开时选中越界/选错设备）。
-    return _dev_mgr.register_file_device(sdi);
+    // SR_CONF_SESSIONFILE is set-only. Remember the path per registration
+    // so switching back to an older file also restores its own metadata.
+    return _dev_mgr.register_file_device(sdi, QFileInfo(name).absoluteFilePath());
 }
 
 void DeviceAgent::set_file_samplerate(uint64_t samplerate)
@@ -510,8 +508,17 @@ void DeviceAgent::session_thread_proc()
             _session_thread_cv.wait(lk, [this]() {
                 return _session_worker_exit || _session_start_requested;
             });
-            if (_session_worker_exit)
+            if (_session_worker_exit) {
+                // 上一轮若还没收尾（停止后 300 ms 内又关设备），这里先等它
+                // 回到命令循环再退出：sr_session_stop()/destroy() 不能在会话
+                // 仍运行时调用。有界等待，不推事件循环（sr_session_run() 的
+                // 主循环只能由它自己退出）。
+                if (_session_run_active)
+                    _session_thread_cv.wait_for(lk,
+                            std::chrono::milliseconds(500),
+                            [this]() { return !_session_run_active; });
                 break;
+            }
 
             _session_start_requested = false;
             _session_start_result_ready = false;
@@ -549,7 +556,10 @@ void DeviceAgent::session_thread_proc()
             sr_session_run(session);
         }
 
-        if (start_ok && callback)
+        // 只通知“确实开始过”的那一轮。sr_session_start() 失败时应用本身
+        // 已经拿到失败结果，再补一次 DeviceSessionStopped 会把上一轮遗留
+        // 的采集完成标志提前置位，导致下一次采集的“等采集完成”假完成。
+        if (start_ok && drv && callback)
             callback->DeviceSessionStopped();
 
         if (PXV_VERBOSE_REPEAT_LOG)
@@ -576,8 +586,20 @@ void DeviceAgent::stop_session_thread()
         _session_start_requested = false;
     }
     _session_thread_cv.notify_all();
-    if (_session_thread.joinable())
+
+    // 退出请求会被上一轮的收尾延后（见 session_thread_proc 里的
+    // _session_run_active 分支），有界等待，绝不让 UI 线程无限期挂住。
+    if (_session_thread.joinable()) {
+        if (std::this_thread::get_id() == _session_thread.get_id()) {
+            // 由 worker 自己（停止回调链）调用：不能 join 自己，但必须把
+            // 退出标志收回，否则 worker 下一轮被唤醒会直接 break，
+            // 之后再也无法开始采集。
+            std::lock_guard<std::mutex> lk(_session_thread_mutex);
+            _session_worker_exit = false;
+            return;
+        }
         _session_thread.join();
+    }
 
     std::lock_guard<std::mutex> lk(_session_thread_mutex);
     _session_worker_exit = false;
@@ -629,7 +651,7 @@ void DeviceAgent::update()
     // path() returns the real .pxl/.sr location. This is what config_io uses
     // to read the "session"/"decoders" entries (decoder track restore on open).
     if (_dev_type == DEV_TYPE_FILELOG)
-        _path = _file_path;
+        _path = file_path(_dev_handle);
 }
 
 void DeviceAgent::set_datafeed_callback(sr_datafeed_callback cb, void *user_data)
@@ -1698,6 +1720,66 @@ bool DeviceAgent::get_config_uint64(int key, uint64_t &value, const sr_channel *
         return true;
     }
     return false;
+}
+
+bool DeviceAgent::get_adc_channel(uint64_t &channel)
+{
+    if (!_dev_handle)
+        return false;
+    GVariant *gvar = get_config(SR_CONF_ADC_CHANNEL);
+    if (!gvar || !g_variant_is_of_type(gvar, G_VARIANT_TYPE_UINT64)) {
+        if (gvar)
+            g_variant_unref(gvar);
+        return false;
+    }
+    channel = g_variant_get_uint64(gvar);
+    g_variant_unref(gvar);
+    return true;
+}
+
+bool DeviceAgent::analog_ordinal(int probe_index, uint64_t &ordinal)
+{
+    ordinal = 0;
+    for (const GSList *l = get_channels(); l; l = l->next) {
+        const auto *probe = static_cast<const sr_channel *>(l->data);
+        if (!probe || probe->type != SR_CHANNEL_ANALOG)
+            continue;
+        if (probe->index == probe_index)
+            return true;
+        ++ordinal;
+    }
+    return false;
+}
+
+bool DeviceAgent::set_adc_channel(uint64_t channel)
+{
+    uint64_t previous = 0;
+    if (get_work_mode() != ANALOG || !get_adc_channel(previous))
+        return false;
+
+    std::vector<sr_channel *> inputs;
+    for (const GSList *l = get_channels(); l; l = l->next) {
+        auto *probe = static_cast<sr_channel *>(l->data);
+        if (probe && probe->type == SR_CHANNEL_ANALOG)
+            inputs.push_back(probe);
+    }
+    if (channel >= inputs.size())
+        return false;
+    if (previous != channel && !set_config_uint64(SR_CONF_ADC_CHANNEL, channel))
+        return false;
+
+    // The driver's selector is authoritative at acquisition start. Keep
+    // probes consistent even when a restored profile enabled both inputs.
+    for (auto *probe : inputs) {
+        if (sr_dev_channel_enable(probe, probe == inputs[channel]) != SR_OK) {
+            if (previous != channel && !set_config_uint64(SR_CONF_ADC_CHANNEL, previous))
+                pxv_err("Failed to restore ADC selector");
+            for (size_t i = 0; i < inputs.size(); ++i)
+                sr_dev_channel_enable(inputs[i], i == previous);
+            return false;
+        }
+    }
+    return true;
 }
 
 bool DeviceAgent::set_config_uint64(int key, uint64_t value, const sr_channel *ch, const sr_channel_group *cg)

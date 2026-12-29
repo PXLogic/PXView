@@ -456,10 +456,9 @@ void LogicSnapshotDiskCacheWriter::async_write_worker()
             // sr_datafeed_logic.unitsize; the async queue must carry it
             // through verbatim instead of second-guessing it. A zero value
             // (driver predating the field) falls back to the old derivation.
+            // 原样搬运，不做任何推导：解析已由 LogicSnapshot::append_payload()
+            // 单点完成，这里再算一次只会把两处的口径搞分叉。
             logic.unitsize = payload.unitsize;
-            if (logic.unitsize == 0)
-                logic.unitsize =
-                    static_cast<uint16_t>(((_owner->_channel_num + 7) / 8));
         }
 
         auto start = std::chrono::steady_clock::now();

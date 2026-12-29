@@ -96,6 +96,8 @@ QString dynamic_widget(QLayout *lay);
   void rebuild_bindings();
   void build_mode_section();
   void try_resize_scroll();
+  // 无设备实例时给容器留一个说明标签，避免整个设备选项面板空白。
+  void show_no_device_placeholder();
   void refresh_channel_checks();
   void channel_checkbox_clicked(QCheckBox *sc);
   void ChannelChecked(int index, QObject *object);

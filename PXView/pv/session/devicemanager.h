@@ -65,7 +65,9 @@ public:
     // （关闭不回收）。注册表查找与 _file_sdi 数组位置解耦——此前位置式
     // handle 在 set_device()->release() 擦除活跃 sdi 后错位，导致关闭文件
     // 重开时设备列表选中越界/选错设备。
-    ds_device_handle register_file_device(struct sr_dev_inst *sdi);
+    ds_device_handle register_file_device(struct sr_dev_inst *sdi,
+                                          const QString &path = {});
+    QString file_path(ds_device_handle handle) const;
 
     // 按 handle 注销文件设备。free_sdi 语义（见 DeviceAgent::remove_device）：
     // 仅当该 sdi 不是当前活跃设备时才在注册表内释放，否则由 release() 负责。
@@ -116,7 +118,11 @@ private:
     std::vector<struct sr_dev_inst *> _scanned_sdi;
     std::vector<struct sr_dev_inst *> _file_sdi; // 仅列表用途
     // 稳定 handle 注册表（handle → sdi），权威查询源。
-    std::map<ds_device_handle, struct sr_dev_inst *> _file_handles;
+    struct FileDevice {
+        sr_dev_inst *sdi;
+        QString path;
+    };
+    std::map<ds_device_handle, FileDevice> _file_handles;
     ds_device_handle _next_file_handle = 0; // 单调递增，不复用
     // 执行租约持有者（NULL_HANDLE = 空闲）。单 sr_session 执行流下恒为
     // "当前活跃设备"。

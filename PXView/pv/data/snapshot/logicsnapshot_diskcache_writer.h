@@ -75,11 +75,12 @@ public:
     // CROSS interleave block (0 = 8). Ignored for SPLIT. It MUST be carried
     // through AsyncPayload — the worker rebuilds a fresh sr_datafeed_logic
     // from the queued bytes and would otherwise pass a stack-garbage width.
-    // `unitsize` = bytes per sample as the device reported it. Defaults to 0
-    // ("unknown") so existing call sites keep compiling; the worker then falls
-    // back to ceil(enabled_channels / 8).
+    // `unitsize` = bytes per sample as the device reported it. Required for
+    // LA_SPLIT_DATA (no default: a forgotten argument must not silently fall
+    // back to ceil(enabled_channels / 8), the formula behind the 0x55 bug).
+    // Ignored for LA_CROSS_DATA (that format carries raw channel bytes).
     void enqueue(const uint8_t *data, uint64_t length, int format,
-                 uint16_t block_bytes, uint16_t unitsize = 0);
+                 uint16_t block_bytes, uint16_t unitsize);
 
     // ---- mmap slot state ----
     bool is_mmap_slot_fresh(uint16_t channel, uint64_t global_block_seq) const;

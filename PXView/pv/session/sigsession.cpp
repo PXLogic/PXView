@@ -739,7 +739,34 @@ bool SigSession::set_device(ds_device_handle dev_handle,
     // The old device was already released above and the new one never opened,
     // so _dev_handle is nullptr — without this event, the UI silently stays empty
     // and "_dev_handle is nullptr" warnings flood the log.
-    _event_bus->broadcast_async<interface::DeviceOpenFailed>({});
+    //
+    // 关键修复：release(false) 已经销毁旧设备上下文，若只弹窗就 return，
+    // GUI 会停在「无设备实例」状态：DeviceOptionsDock::update_view() /
+    // device_updated() 发现 binding 为空就把整个容器清空后 return，于是
+    // 设备选项只剩一个标题（选择不存在的设备后界面整片空白的根因）。
+    // 因此先把设备回滚到切换前的那一路（仍在设备列表中的才回滚），
+    // 不行再退回默认设备，让 CurrentDeviceChanged 正常触发面板重建。
+    // _recovering_device_switch 防止恢复目标自身也打开失败时无限递归。
+    if (!_recovering_device_switch) {
+      _recovering_device_switch = true;
+      bool recovered = false;
+      if (prev_handle != NULL_HANDLE && prev_handle != dev_handle &&
+          _state->device_agent().find_sdi_by_handle(prev_handle)) {
+        pxv_info("Switch device failed: restoring previous device handle=%llu",
+                 (unsigned long long)prev_handle);
+        recovered = set_device(prev_handle, reason);
+      }
+      if (!recovered) {
+        pxv_info("Switch device failed: previous device unavailable, "
+                 "falling back to default device");
+        (void)set_default_device(reason);
+      }
+      _recovering_device_switch = false;
+    }
+    // 恢复过程中若恢复目标自身也失败，内层已处于 guard 内 —— 不重复弹窗，
+    // 只由最外层这一次广播给出用户提示。
+    if (!_recovering_device_switch)
+      _event_bus->broadcast_async<interface::DeviceOpenFailed>({});
     return false;
   }
 
@@ -1356,6 +1383,19 @@ struct ds_device_base_info *SigSession::get_device_list(int &out_count,
   // 不回收）。此前自创 "index+1" 与真实 handle 错位，导致关闭文件后重开
   // 时 actived_index 越界（设备列表不选中）且下拉框选中会 set_device 到
   // 错误的设备。0 = 查询失败（与 NULL_HANDLE 哨兵一致，UI 端不可选）。
+  //
+  // A file device's sdi->model is the .pxl file name, which starts with the
+  // "<vendor> <model>-DAQ-..." prefix of the real hardware. Mark those
+  // entries in the DISPLAY NAME only, so the device selector can tell a
+  // replay source from the actual logic analyzer. Do NOT collapse entries
+  // here: callers (AppService/SessionService get_device_list) index
+  // scanned_sdi()/file_devices() with the same i and rely on a 1:1 mapping.
+  // Deduplication of repeated file registrations belongs to the UI layer.
+  const int scanned_count = static_cast<int>(
+      _state->device_agent().scanned_sdi().size());
+  const bool cn = AppConfig::Instance().IsLangCn();
+  const std::string replay_prefix = cn ? "[回放] " : "[Replay] ";
+
   for (int i = 0; i < count; i++) {
     struct ds_device_base_info *entry = &array[i];
     entry->handle = _state->device_agent().handle_of_sdi(all_sdi[i]);
@@ -1375,6 +1415,8 @@ struct ds_device_base_info *SigSession::get_device_list(int &out_count,
     } else {
       name_buf = "device-" + std::to_string(i);
     }
+    if (i >= scanned_count && sr_dev_inst_driver_get(all_sdi[i]))
+      name_buf = replay_prefix + name_buf;
     const size_t name_cap = sizeof(entry->name) - 1;
     const size_t name_n = name_buf.size() < name_cap ? name_buf.size() : name_cap;
     std::copy_n(name_buf.data(), name_n, entry->name);
@@ -1398,6 +1440,10 @@ struct ds_device_base_info *SigSession::get_device_list(int &out_count,
       }
     }
   }
+  pxv_dbg("get_device_list: %d hardware/demo + %d replay entries, "
+           "active_index=%d (prefix \"%s\")",
+           scanned_count, count - scanned_count, actived_index,
+           replay_prefix.c_str());
 
   return array.release();
 }
@@ -2845,12 +2891,10 @@ void SigSession::on_rev_end_packet() {
            _state->device_agent().get_work_mode(),
            _capture_manager->is_stream_mode(),
            _capture_manager->is_single_mode());
-  // MSO (Mixed Signal Oscilloscope) includes logic channels — decoders
-  // and the capture→copy→decode pipeline must run in MSO just as in LOGIC.
-  // This matches is_logic_rendering_mode() (view.cpp) and the existing
-  // LOGIC||MSO merges in switch_work_mode / get_ring_sample_count.
+  // ANALOG also needs the completed snapshot and timeline in its owner
+  // document before the view switches from live to stopped data.
   int cur_mode = _state->device_agent().get_work_mode();
-  if (cur_mode == LOGIC || cur_mode == MSO) {
+  if (cur_mode == LOGIC || cur_mode == MSO || cur_mode == ANALOG) {
     bool bAddDecoder = false;
     bool bSwapBuffer = false;
 
@@ -2994,7 +3038,8 @@ void SigSession::on_rev_end_packet() {
     // 采集完成后自动重新应用毛刺滤波(若用户启用了 auto-apply)。
     // 判定条件与"锁内取配置拷贝、出锁再提交"的纪律统一在
     // FilterProcessor::auto_apply_saved_filter() 里，两条采集完成路径共用。
-    _filter_processor->auto_apply_saved_filter();
+    if (cur_mode != ANALOG)
+      _filter_processor->auto_apply_saved_filter();
 
     if (is_repeat_mode()) {
       _repeat_wait_decode =
@@ -3357,6 +3402,16 @@ bool SigSession::switch_work_mode(int mode) {
     //   DSO mode   — enable DSO channels, disable LOGIC/ANALOG.
     //   ANALOG mode— enable ANALOG channels, disable LOGIC/DSO.
     //   MSO mode   — enable LOGIC + ANALOG, disable DSO.
+    // 参考 WeActStudio.U3LogicAnalyzer pulseview/pv/popups/channels.cpp：
+    // 硬件 ADC 一次只能采一路（DMA 限制），切到 ANALOG/MSO 时不能把所有
+    // 模拟通道都启用，必须按 SR_CONF_ADC_CHANNEL 互斥启用对应那一路。
+    // 否则两路同时 enabled 会让驱动/快照层把单通道数据流当成多通道交织，
+    // 波形错乱；而保留用户选的 ADC 通道也避免始终采 A0。
+    uint64_t adc_ch = 0;
+    // 只在数据记录仪（ANALOG）模式互斥；MSO 模式的通道布局由用户自行组合。
+    const bool single_adc = (mode == ANALOG) &&
+                            _state->device_agent().get_adc_channel(adc_ch);
+    int analog_ordinal = 0;
     for (GSList *l = _state->device_agent().get_channels(); l; l = l->next) {
       sr_channel *probe = reinterpret_cast<sr_channel*>(l->data);
       if (!probe)
@@ -3370,6 +3425,10 @@ bool SigSession::switch_work_mode(int mode) {
                                    probe->type == SR_CHANNEL_ANALOG); break;
       default: break;
       }
+      if (single_adc && probe->type == SR_CHANNEL_ANALOG)
+        want_enabled = (static_cast<uint64_t>(analog_ordinal) == adc_ch);
+      if (probe->type == SR_CHANNEL_ANALOG)
+        analog_ordinal++;
       if (probe->enabled != want_enabled) {
         sr_dev_channel_enable(probe, want_enabled);
         pxv_info("switch_work_mode: ch[%d] '%s' type=%d enabled %d->%d",
@@ -3776,15 +3835,21 @@ bool SigSession::copy_data_to_document(data::SessionDocument *doc) {
   // 此处不设 Live 期 Tripwire（原 Tripwire 在正常路径上每次必触发，已删）。
 
   doc->set_samplerate(_state->view_data()->_cur_snap_samplerate);
-  // 修复（切回旧 tab 波形被缩放消失）：流模式下 _cur_samplelimits 是 ring
-  // 容量（如 2.5e9），而非实际采集样本数。若直接写入文档，切回该 tab 时
-  // auto_set_max_scale 会按 ring 容量计算 maxscale，把实际 1s 的波形缩放到
-  // 几乎不可见。改为使用逻辑快照的实际样本数。
-  uint64_t actual_limits = _state->view_data()->_cur_samplelimits;
-  if (auto *logic = _state->view_data()->get_logic()) {
-    uint64_t cnt = logic->get_sample_count();
-    if (cnt > 0)
-      actual_limits = cnt;
+  // Only a session driver can provide a recording length. Input modules
+  // (VCD/CSV/binary) are also file devices, but get_sample_limit() would
+  // substitute the application default when the driver limit is absent.
+  auto &device = _state->device_agent();
+  uint64_t actual_limits = device.is_file() && !device.is_input_module()
+                               ? device.get_driver_sample_limit()
+                               : 0;
+  if (!actual_limits) {
+    auto *data = _state->view_data();
+    if (auto *logic = data->get_logic())
+      actual_limits = logic->get_sample_count();
+    if (!actual_limits && data->get_analog())
+      actual_limits = data->get_analog()->get_sample_count();
+    if (!actual_limits)
+      actual_limits = data->_cur_samplelimits;
   }
   doc->set_samplelimits(actual_limits);
   doc->set_trigger_pos(_state->view_data()->_trig_pos);

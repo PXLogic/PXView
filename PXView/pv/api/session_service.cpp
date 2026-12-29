@@ -1156,7 +1156,18 @@ Result<int> SessionService::configure_and_start(
     ensure_logic_mode_for_digital(digital_channels);
 
     // Step 1: Configure channels (enable/disable per caller specification).
-    configure_capture_channels(digital_channels, analog_channels);
+    uint64_t current_adc = 0;
+    if (!analog_channels.empty() && _device->get_work_mode() == ANALOG &&
+        _device->get_adc_channel(current_adc)) {
+        uint64_t target = 0;
+        if (analog_channels.size() != 1 ||
+            !_device->analog_ordinal(analog_channels.front(), target) ||
+            !_device->set_adc_channel(target))
+            return Result<int>::Fail(ErrorCode::ConfigInvalid,
+                                     "Select one valid ADC input");
+    } else {
+        configure_capture_channels(digital_channels, analog_channels);
+    }
 
     // Step 2: Set channel mode, then rebuild signal list.
     // Note: decoders are NOT cleared here. If the user added decoders before
@@ -1472,18 +1483,30 @@ Result<void> SessionService::set_channel_enabled(int16_t index, bool enabled) {
             return Result<void>::Fail(ErrorCode::MissingDevice,
                                       "No device connected");
 
-        bool ok = _device->enable_probe(index, enabled);
-        if (!ok)
-            return Result<void>::Fail(ErrorCode::ChannelNotFound,
-                                      "Failed to enable/disable channel");
-        // 修复（MCP/GUI 不同步）：同步 Core SignalModel（set_enabled 镜像
-        // sr_channel.enabled 并 emit visibility_changed，View 的 Signal 对象
-        // 监听该信号实时刷新 header 勾选状态）。
-        if (_session) {
-            auto m = _session->get_signal_by_index(index);
-            if (m)
-                m->set_enabled(enabled);
+        uint64_t current = 0, target = 0;
+        if (_device->get_work_mode() == ANALOG &&
+            _device->analog_ordinal(index, target) &&
+            _device->get_adc_channel(current)) {
+            if (_session && _session->is_working())
+                return Result<void>::Fail(ErrorCode::CaptureInProgress,
+                                          "Cannot switch ADC during capture");
+            if (!enabled && current == target)
+                return Result<void>::Fail(ErrorCode::ConfigInvalid,
+                    "Select another ADC input before disabling this one");
+            if (!_device->set_adc_channel(enabled ? target : current))
+                return Result<void>::Fail(ErrorCode::ConfigInvalid,
+                    "Failed to select ADC input");
+        } else {
+            if (!_device->enable_probe(index, enabled))
+                return Result<void>::Fail(ErrorCode::ChannelNotFound,
+                                          "Failed to enable/disable channel");
+            if (_session) {
+                if (auto m = _session->get_signal_by_index(index))
+                    m->set_enabled(enabled);
+            }
         }
+        // notify_device_options_updated rebuilds models on the main thread
+        // from the final probe state, including both sides of an ADC switch.
         // 广播 typed DeviceOptionsUpdated → GUI 刷新 dock 网格/viewport
         // （此前漏掉，dock 数字通道网格与 viewport 分组卡片不同步）。
         notify_device_options_updated();

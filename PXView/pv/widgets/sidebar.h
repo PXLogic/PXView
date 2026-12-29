@@ -117,6 +117,11 @@ public:
     QString defaultText;
     SideBarButton *button;
     int drawerPageIndex;
+    /// Non-empty while a contextual label (e.g. "回放" for a file device)
+    /// replaces the language-resource text. UpdateLanguage() and
+    /// setItemRunning() both honour it, so a language switch or a stop/start
+    /// transition cannot silently restore the misleading "Start" label.
+    QString textOverride;
   };
 
   explicit SideBar(QWidget *parent = nullptr);
@@ -133,6 +138,8 @@ public:
   void setItemEnabled(int index, bool enabled);
   void setItemChecked(int index, bool checked);
   void setItemRunning(int index, bool running);
+  /// Pass an empty string to restore the ordinary language-resource text.
+  void setItemTextOverride(int index, const QString &text);
   void clearAllChecked();
 
   int itemCount() const;

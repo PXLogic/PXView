@@ -82,15 +82,29 @@ struct Fixture {
     std::vector<sr_channel> chs;
     std::vector<GSList> nodes;
 
-    explicit Fixture(size_t ch_count) : chs(ch_count), nodes(ch_count)
+    explicit Fixture(size_t ch_count) : Fixture(make_range(ch_count), {})
     {
-        for (size_t i = 0; i < ch_count; ++i) {
-            chs[i].index = (int)i;
+    }
+
+    static std::vector<int> make_range(size_t n)
+    {
+        std::vector<int> v(n);
+        for (size_t i = 0; i < n; ++i) v[i] = static_cast<int>(i);
+        return v;
+    }
+
+    // 非连续/任意物理通道号：physical[i] 是第 i 个启用通道的设备通道号。
+    // 设备按物理通道号排位（D0 = bit0，D9 = bit9），启用顺序不改变位位置。
+    Fixture(std::vector<int> physical, std::initializer_list<int>)
+        : chs(physical.size()), nodes(physical.size())
+    {
+        for (size_t i = 0; i < physical.size(); ++i) {
+            chs[i].index = physical[i];
             chs[i].type = SR_CHANNEL_LOGIC;
             chs[i].enabled = TRUE;
             chs[i].name = nullptr;
             nodes[i].data = &chs[i];
-            nodes[i].next = (i + 1 < ch_count) ? &nodes[i + 1] : nullptr;
+            nodes[i].next = (i + 1 < physical.size()) ? &nodes[i + 1] : nullptr;
         }
     }
 };
@@ -181,6 +195,15 @@ private slots:
 
     // 回归: 16 通道模式下只启用 2 路 -> 每样本仍是 2 字节（v1.6.8 根因）
     void test_unitsize_from_device_not_enabled_channels();
+
+    // unitsize=2 + 按设备节奏多包 + 非 64 对齐末包（覆盖残余字节路径）
+    void test_unitsize2_multi_packet_unaligned_tail();
+
+    // 非连续物理通道 D0+D9：位位置必须按物理通道号，不能按启用序号
+    void test_noncontiguous_channels_use_physical_index();
+
+    // 单通道 + unitsize=1（8 通道模式）
+    void test_single_channel_unitsize1();
 };
 
 void TestLogicSnapshotLiveFill::test_live_capture_matches_source()
@@ -340,6 +363,135 @@ void TestLogicSnapshotLiveFill::test_unitsize_from_device_not_enabled_channels()
                                  .arg(d0(s) ? 1 : 0).arg(got ? 1 : 0)));
         }
     }
+}
+
+// unitsize=2 且按设备节奏分包、末包停在非 64 对齐位置：
+// 覆盖 _byte_fraction 残余路径 + 每个 u64 只装 4 个样本的字节展开。
+void TestLogicSnapshotLiveFill::test_unitsize2_multi_packet_unaligned_tail()
+{
+    const uint64_t total = 3 * kPacketSamples + 7;   // 末包 7 样本，非 64 对齐
+    auto d0 = [](uint64_t s) { return ((s / 37) & 1ULL) == 0ULL; };
+    auto d1 = [](uint64_t s) { return ((s / 53) & 1ULL) == 0ULL; };
+
+    LogicSnapshot snap;
+    Fixture fx(2);
+
+    bool first = true;
+    for (uint64_t pos = 0; pos < total; pos += kPacketSamples) {
+        const uint64_t n = std::min(kPacketSamples, total - pos);
+        std::vector<uint8_t> pkt(n * 2, 0);
+        for (uint64_t i = 0; i < n; ++i) {
+            const uint64_t s = pos + i;
+            uint8_t v = 0;
+            if (d0(s)) v |= 0x01;
+            if (d1(s)) v |= 0x02;
+            pkt[i * 2 + 0] = v;
+            pkt[i * 2 + 1] = 0x00;
+        }
+
+        sr_datafeed_logic l{};
+        l.length = pkt.size();
+        l.unitsize = 2;
+        l.format = 0;
+        l.data = pkt.data();
+
+        if (first) {
+            snap.first_payload(l, total, &fx.nodes[0], true);
+            first = false;
+        } else {
+            snap.append_payload(l);
+        }
+    }
+    snap.capture_ended();
+
+    QCOMPARE(static_cast<qulonglong>(snap.committed_sample_count()),
+             static_cast<qulonglong>(total));
+    for (uint64_t s = 0; s < total; ++s) {
+        QVERIFY2((snap.get_sample(s, 0) != 0) == d0(s),
+                 qPrintable(QString("D0 样本 #%1 不符").arg((qulonglong)s)));
+        QVERIFY2((snap.get_sample(s, 1) != 0) == d1(s),
+                 qPrintable(QString("D1 样本 #%1 不符").arg((qulonglong)s)));
+    }
+}
+
+// 非连续物理通道 D0 + D9（unitsize=2）：位位置必须按物理通道号，
+// 而不是按启用顺序。若实现退回“启用序号”取位，D9 会读到 bit1。
+void TestLogicSnapshotLiveFill::test_noncontiguous_channels_use_physical_index()
+{
+    const uint64_t n = 20000;
+    auto d0 = [](uint64_t s) { return ((s / 11) & 1ULL) == 0ULL; };
+    auto d9 = [](uint64_t s) { return ((s / 29) & 1ULL) != 0ULL; };
+
+    std::vector<uint8_t> pkt(n * 2, 0);
+    for (uint64_t s = 0; s < n; ++s) {
+        uint8_t lo = d0(s) ? 0x01 : 0x00;             // D0 = bit0
+        uint8_t hi = d9(s) ? 0x02 : 0x00;             // D9 = bit1 of byte 1
+        pkt[s * 2 + 0] = lo;
+        pkt[s * 2 + 1] = hi;
+    }
+
+    LogicSnapshot snap;
+    Fixture fx(std::vector<int>{0, 9}, {});
+
+    sr_datafeed_logic l{};
+    l.length = pkt.size();
+    l.unitsize = 2;
+    l.format = 0;
+    l.data = pkt.data();
+
+    snap.first_payload(l, n, &fx.nodes[0], true);
+    snap.capture_ended();
+
+    QCOMPARE(static_cast<qulonglong>(snap.committed_sample_count()),
+             static_cast<qulonglong>(n));
+    // get_sample 的 sig_index 是“物理通道号”（内部经 get_ch_order 映射到启用
+    // 序号），所以这里按 D0 / D9 的物理号取，与驱动按物理号比特的语义一致。
+    for (uint64_t s = 0; s < n; ++s) {
+        QVERIFY2((snap.get_sample(s, 0) != 0) == d0(s),
+                 qPrintable(QString("D0 样本 #%1 不符").arg((qulonglong)s)));
+        QVERIFY2((snap.get_sample(s, 9) != 0) == d9(s),
+                 qPrintable(QString("D9 样本 #%1 不符：按启用序号取位会读到 D1")
+                                .arg((qulonglong)s)));
+    }
+}
+
+// 单通道 + unitsize=1（8 通道模式）：旧推导 ceil(1/8)=1 恰好正确，
+// 这里锁定“少通道也不能把样本数算错”。
+void TestLogicSnapshotLiveFill::test_single_channel_unitsize1()
+{
+    const uint64_t total = kPacketSamples + 3;   // 非对齐尾巴
+    auto d0 = [](uint64_t s) { return ((s / 7) & 1ULL) == 0ULL; };
+
+    LogicSnapshot snap;
+    Fixture fx(1);
+
+    bool first = true;
+    for (uint64_t pos = 0; pos < total; pos += kPacketSamples) {
+        const uint64_t n = std::min(kPacketSamples, total - pos);
+        std::vector<uint8_t> pkt(n, 0);
+        for (uint64_t i = 0; i < n; ++i)
+            pkt[i] = d0(pos + i) ? 0x01 : 0x00;
+
+        sr_datafeed_logic l{};
+        l.length = pkt.size();
+        l.unitsize = 1;
+        l.format = 0;
+        l.data = pkt.data();
+
+        if (first) {
+            snap.first_payload(l, total, &fx.nodes[0], true);
+            first = false;
+        } else {
+            snap.append_payload(l);
+        }
+    }
+    snap.capture_ended();
+
+    QCOMPARE(static_cast<qulonglong>(snap.committed_sample_count()),
+             static_cast<qulonglong>(total));
+    for (uint64_t s = 0; s < total; ++s)
+        QVERIFY2((snap.get_sample(s, 0) != 0) == d0(s),
+                 qPrintable(QString("样本 #%1 不符").arg((qulonglong)s)));
 }
 
 QTEST_MAIN(TestLogicSnapshotLiveFill)

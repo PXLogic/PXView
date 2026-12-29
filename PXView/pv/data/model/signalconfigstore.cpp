@@ -352,6 +352,11 @@ void SignalConfigStore::apply_signal_config() {
   }
 
   int mode = _signal_config.work_mode;
+  uint64_t previous_adc = 0;
+  const bool single_adc = mode == ANALOG && agent->get_adc_channel(previous_adc);
+  uint64_t ordinal = 0;
+  uint64_t selected_adc = 0;
+  bool found_adc = false;
   for (const GSList *l = agent->get_channels(); l; l = l->next) {
     sr_channel *const probe = reinterpret_cast<sr_channel*>(l->data);
     if (!probe)
@@ -368,9 +373,18 @@ void SignalConfigStore::apply_signal_config() {
         break;
       }
     }
-    if (!cfg_ptr) {
-      continue;
+    // Count disabled and missing inputs too: A1 can be the only entry
+    // saved in this tab, and its physical index can follow D0-D15.
+    const bool adc_input = single_adc && probe->type == SR_CHANNEL_ANALOG;
+    if (adc_input) {
+      if (!found_adc && cfg_ptr && cfg_ptr->enabled) {
+        selected_adc = ordinal;
+        found_adc = true;
+      }
+      ++ordinal;
     }
+    if (!cfg_ptr)
+      continue;
     const ChannelConfig &cfg = *cfg_ptr;
 
     // Only restore the saved enabled state for channels whose type matches
@@ -389,7 +403,8 @@ void SignalConfigStore::apply_signal_config() {
              probe->type != SR_CHANNEL_ANALOG)
       should_enable = false;
 
-    agent->enable_probe(probe, should_enable);
+    if (!adc_input)
+      agent->enable_probe(probe, should_enable);
 
     // Task 3: 通道名（所有模式，原 MainWindow 路径 B 写 probe->name）。
     if (!cfg.name.empty()) {
@@ -429,6 +444,13 @@ void SignalConfigStore::apply_signal_config() {
     if (mode == ANALOG) {
       // no-op: probe->map_unit/min/max writes removed
     }
+  }
+
+  // Legacy profiles with no selection default to the first analog input.
+  if (single_adc && ordinal && !agent->set_adc_channel(selected_adc)) {
+    pxv_warn("Could not restore ADC input %llu, retaining hardware selection",
+             static_cast<unsigned long long>(selected_adc));
+    agent->set_adc_channel(previous_adc);
   }
 
   // Safety net: ensure at least one channel of the current work mode's type

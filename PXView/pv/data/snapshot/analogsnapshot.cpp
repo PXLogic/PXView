@@ -198,7 +198,11 @@ void AnalogSnapshot::first_payload(const sr_datafeed_analog &analog, uint64_t to
         // nothrow: an out-of-memory capture must report _memory_failed (the
         // existing contract) rather than throwing std::bad_alloc out of the
         // libsigrok data-feed callback.
-        _data.reset(new (std::nothrow) uint8_t[static_cast<size_t>(size)]);
+        //
+        // 值初始化（末尾的 ()）：分配后整块清零。不清零时，从未写入的通道槽位
+        // （例如未启用的 A1）保留未初始化内存，读取路径会把它当电压返回，
+        // 表现为 1e29 量级的随机值，在波形上就是满屏尖刺。
+        _data.reset(new (std::nothrow) uint8_t[static_cast<size_t>(size)]());
 
         if (_data) {
             try {
@@ -223,6 +227,13 @@ void AnalogSnapshot::first_payload(const sr_datafeed_analog &analog, uint64_t to
         else {
             isOk = false;
         }
+    }
+    else if (_data && size == _capacity) {
+        // 复用上一轮缓冲：先清零。size 相同只说明总字节数一致，不代表通道布局
+        // 一致 —— _channel_num / _unit_bytes 变化时（如 4 通道配置换成 2 通道，
+        // total 相应加倍使 size 不变），上一轮的样本会按旧布局留在缓冲里，
+        // 本轮按新布局读取就会读到错位样本，表现为波形上规律性的尖刺与 0 值。
+        std::fill_n(_data.get(), static_cast<size_t>(size), static_cast<uint8_t>(0));
     }
 
     if (isOk) {
@@ -299,14 +310,30 @@ void AnalogSnapshot::append_payload(const sr_datafeed_analog &analog)
             pkt_channels++;
     }
 
-    if (pkt_channels == 0 || pkt_channels == _channel_num) {
+    // 仅当包内通道与 snapshot 全部通道按相同顺序逐一对应时，data 才是
+    // 全通道交织数据；不能只看数量相等 —— 若驱动把单通道流误标成多个
+    // 通道，append_data 会按 _channel_num * _unit_bytes 越界读取源缓冲。
+    bool full_interleaved = (pkt_channels == _channel_num);
+    if (full_interleaved && analog.meaning && analog.meaning->channels) {
+        int pc = 0;
+        for (GSList *l = analog.meaning->channels; l; l = l->next, pc++) {
+            sr_channel *ch = reinterpret_cast<sr_channel*>(l->data);
+            if (!ch || get_ch_order(ch->index) != pc) {
+                full_interleaved = false;
+                break;
+            }
+        }
+    }
+
+    if (pkt_channels == 0 || full_interleaved) {
         // 全通道 interleaved 数据（原逻辑）或无 channels 信息时 fallback
         // Fork libsigrok's sr_datafeed_analog had a `unit_pitch` field (decimation
         // factor: copy 1 sample every `pitch` samples). Upstream libsigrok does
         // not carry this — stub to 1 (no decimation, packed format).
         append_data(analog.data, analog.num_samples, 1);
     } else {
-        // 部分通道数据（如 demo 单通道发送）— 逐通道逐样本写入 interleaved 位置
+        // 部分通道数据（如 CH32H417 单路 ADC、demo 单通道发送）—
+        // 逐通道逐样本写入 interleaved 位置
         append_data_partial(analog, pkt_channels);
     }
 
@@ -394,10 +421,14 @@ void AnalogSnapshot::append_data_partial(const sr_datafeed_analog &analog,
         if (dbg_pkt && _is_float && samples > 0) {
             const float *fv = reinterpret_cast<const float*>((src_ch));
             pxv_info("ANALOG_WRITE ch_order=%d samples=%llu ch_ring_before=%llu "
-                     "total=%llu v[0]=%.4f v[1]=%.4f v[2]=%.4f v[last]=%.4f",
+                     "total=%llu dst_stride=%u src_stride=%u ch_num=%u "
+                     "unit_bytes=%u capacity=%llu "
+                     "v[0]=%.4f v[1]=%.4f v[2]=%.4f v[last]=%.4f",
                      order, (unsigned long long)samples,
                      (unsigned long long)ch_ring,
                      (unsigned long long)_total_sample_count,
+                     dst_stride, src_stride, _channel_num, _unit_bytes,
+                     (unsigned long long)_capacity,
                      fv[0], samples > 1 ? fv[1] : 0.0f,
                      samples > 2 ? fv[2] : 0.0f,
                      fv[samples - 1]);
@@ -743,6 +774,7 @@ SampleSpan AnalogSnapshot::span(uint32_t channel, uint64_t start,
     if (order < 0 || static_cast<unsigned int>(order) >= _channel_num) return s;
 
     const uint64_t stride = static_cast<uint64_t>(_unit_bytes) * _channel_num;
+
     const uint8_t *const group = _data.get() + start * stride;
     s.group_base = group;
     s.data = group + static_cast<uint64_t>(order) * _unit_bytes;

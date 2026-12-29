@@ -149,6 +149,9 @@ DeviceOptionsDock::DeviceOptionsDock(QWidget *parent, SigSession *session)
       _demo_operation_mode = _device_agent->get_demo_operation_mode();
 
     try_resize_scroll();
+  } else {
+    // 启动时就没有可用设备：同样留一个说明，避免面板全空。
+    show_no_device_placeholder();
   }
 
   connect(&_mode_check_timer, &QTimer::timeout, this,
@@ -235,26 +238,52 @@ void DeviceOptionsDock::commit_channels() {
 
   int mode = _device_agent->get_work_mode();
   if (mode == LOGIC || mode == ANALOG || mode == MSO) {
+    // _probes_checkBox_list 的对齐规则随模式变化（见 build_dynamic_panel()）：
+    //   LOGIC/MSO — logic_probes() 为 get_channels() 每个通道推一个复选框
+    //               （DSO 通道为隐藏复选框），与通道列表 1:1。
+    //   ANALOG    — analog_probes() 遇非 ANALOG 通道直接 continue，只推
+    //               ANALOG 通道复选框，所以列表长度 = 模拟通道数（通常 2）。
+    // 必须按「该通道有没有复选框」递增索引，否则 A0/A1 会读到 D0/D1 的
+    // 勾选态（或索引越界后直接 break，勾选完全不生效）。
+    //
+    // 参考 WeActStudio.U3LogicAnalyzer pulseview/pv/popups/channels.cpp：
+    // 硬件 ADC 一次只能采一路（DMA 限制），A0/A1 必须互斥，且选中通道要与
+    // SR_CONF_ADC_CHANNEL 保持一致。
+    const bool analog_only_list = (mode == ANALOG);
+    uint64_t adc_ch = 0;
+    const bool single_adc = (mode == ANALOG) &&
+                            _device_agent->get_adc_channel(adc_ch);
+    if (single_adc) {
+      // In ANALOG mode the list contains only analog inputs in driver order.
+      for (size_t i = 0; i < _probes_checkBox_list.size(); ++i) {
+        const auto &box = _probes_checkBox_list[i];
+        if (box && box->isChecked()) {
+          adc_ch = i;
+          break;
+        }
+      }
+      if (!_device_agent->set_adc_channel(adc_ch)) {
+        pxv_warn("Failed to select ADC input %llu",
+                 static_cast<unsigned long long>(adc_ch));
+        refresh_channel_checks();
+        return;
+      }
+    }
+
     int index = 0;
+    int analog_ordinal = 0;
     for (const GSList *l = _device_agent->get_channels(); l; l = l->next) {
       sr_channel *const probe = reinterpret_cast<sr_channel*>(l->data);
       if (!probe) {
         pxv_warn("%s", "DeviceOptionsDock: probe is nullptr in channel loop, skipping");
+        if (!analog_only_list)
+          index++;
         continue;
       }
       assert(probe);
-      // _probes_checkBox_list alignment varies by mode:
-      //   LOGIC/MSO — logic_probes() pushes a checkbox for every channel
-      //               (DSO channels get a hidden checkbox), so the list is
-      //               1:1 with get_channels().
-      //   ANALOG    — analog_probes() only pushes checkboxes for ANALOG
-      //               channels (skips LOGIC/DSO). Iterating all channels
-      //               with a single index would run past the end of the
-      //               list (vector::_M_range_check). Skip channels that
-      //               have no checkbox in this mode.
-      if (mode == ANALOG && channel_type(probe) != SR_CHANNEL_ANALOG) {
+      const int probe_type = channel_type(probe);
+      if (analog_only_list && probe_type != SR_CHANNEL_ANALOG)
         continue;
-      }
       if (index >= static_cast<int>(_probes_checkBox_list.size())) {
         const QString ch_name = channel_name(probe);
         pxv_warn("commit_channels: index %d >= _probes_checkBox_list size %d "
@@ -262,13 +291,22 @@ void DeviceOptionsDock::commit_channels() {
                  index, static_cast<int>(_probes_checkBox_list.size()), mode,
                  probe->index,
                  qPrintable(ch_name.isEmpty() ? QString("(nullptr)") : ch_name),
-                 channel_type(probe));
+                 probe_type);
         break;
       }
+      QCheckBox *const box = _probes_checkBox_list.at(index);
+      index++;
+      bool want = box ? box->isChecked() : false;
+      if (single_adc && probe_type == SR_CHANNEL_ANALOG) {
+        want = (static_cast<uint64_t>(analog_ordinal) == adc_ch);
+        if (box && box->isChecked() != want)
+          box->setChecked(want);
+      }
+      if (probe_type == SR_CHANNEL_ANALOG)
+        analog_ordinal++;
       // notify=true: this is a user-driven checkbox change, so the View needs
       // the visibility_changed() relayout SignalModel emits.
-      if (_probes_checkBox_list.at(index)) set_channel_enabled(probe, _probes_checkBox_list.at(index)->isChecked());
-      index++;
+      if (box) set_channel_enabled(probe, want);
       if (channel_enabled(probe))
         hasEnabled = true;
     }
@@ -929,19 +967,22 @@ void DeviceOptionsDock::refresh_channel_checks() {
   // 且构造函数已把 checkStateChanged 接到 update()（deviceoptions.cpp），
   // 所以 setCheckState() 会立刻触发重绘，亮/暗随之同步。
   //
-  // 索引对齐规则与 commit_channels() 保持一致：
-  //   LOGIC/MSO — logic_probes() 为每个通道各推一个复选框（DSO 通道为隐藏
-  //               复选框），_probes_checkBox_list 与 get_channels() 1:1。
-  //   ANALOG    — analog_probes() 只推 ANALOG 通道，需跳过其它类型
-  //               （否则会错位到别的通道上）。
+  // 索引对齐规则与 commit_channels() 保持一致：ANALOG 模式下
+  // analog_probes() 只推 ANALOG 通道复选框，跳过其它通道时不能递增 index；
+  // LOGIC/MSO 模式下 logic_probes() 与 get_channels() 1:1，才逐个递增。
   const int mode = _device_agent->get_work_mode();
+  const bool analog_only_list = (mode == ANALOG);
   int index = 0;
   for (const GSList *l = _device_agent->get_channels(); l; l = l->next) {
     sr_channel *const probe = reinterpret_cast<sr_channel*>(l->data);
-    if (!probe)
+    if (!probe) {
+      if (!analog_only_list)
+        index++;
       continue;
-    if (mode == ANALOG && channel_type(probe) != SR_CHANNEL_ANALOG)
+    }
+    if (analog_only_list && channel_type(probe) != SR_CHANNEL_ANALOG) {
       continue;
+    }
     if (index >= static_cast<int>(_probes_checkBox_list.size()))
       break;
 
@@ -984,6 +1025,36 @@ void DeviceOptionsDock::on_analog_channel_enable() {
 }
 
 void DeviceOptionsDock::channel_checkbox_clicked(QCheckBox *sc) {
+  // 单路硬件 ADC：互斥勾选 A0/A1 并同步 SR_CONF_ADC_CHANNEL，
+  // 行为对齐参考项目 channels.cpp::checkbox_toggled。
+  // ANALOG 模式下 analog_probes() 只推模拟通道复选框，所以列表本身就是
+  // A0/A1 的顺序（无需再跟 get_channels() 做索引换算）。
+  {
+    uint64_t adc_ch = 0;
+    if (sc && _device_agent->get_work_mode() == ANALOG &&
+        _device_agent->get_adc_channel(adc_ch)) {
+      int analog_ordinal = -1;
+      for (int a = 0; a < static_cast<int>(_probes_checkBox_list.size()); ++a) {
+        if (_probes_checkBox_list[a].data() == sc) {
+          analog_ordinal = a;
+          break;
+        }
+      }
+      if (analog_ordinal >= 0) {
+        if (sc->isChecked()) {
+          for (QCheckBox *box : _probes_checkBox_list) {
+            if (box && box != sc)
+              box->setChecked(false);
+          }
+        } else {
+          // 不允许全部取消：硬件 ADC 始终需要一路输入
+          sc->setChecked(true);
+        }
+        return;
+      }
+    }
+  }
+
   if (_device_agent->get_work_mode() == LOGIC ||
       _device_agent->get_work_mode() == MSO) {
     if (sc == nullptr || !sc->isChecked())
@@ -1569,6 +1640,23 @@ void DeviceOptionsDock::build_mode_section() {
   _container_lay->insertWidget(insert_idx, mode_section);
 }
 
+void DeviceOptionsDock::show_no_device_placeholder() {
+  if (!_container_lay || !_container_panel)
+    return;
+
+  // 设备实例不存在时 rebuild_bindings() 不会创建 DeviceOptions binding，
+  // update_view()/device_updated() 会清空整个容器。若不补一个占位，
+  // dock 里就只剩「设备选项」四个字，看起来像界面崩了。
+  QLabel *hint = new QLabel(
+      L_S(STR_PAGE_MSG, S_ID(IDS_MSG_DEVICE_OPEN_FAILED),
+          "Failed to open device"), _container_panel);
+  hint->setObjectName("dock_no_device_hint");
+  hint->setWordWrap(true);
+  hint->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+  _container_lay->addWidget(hint);
+  _container_lay->addStretch();
+}
+
 void DeviceOptionsDock::update_view() {
   // 修复（MCP 外部刷新导致滚动条回顶）：全量重建会销毁并重建内容控件，
   // 外层滚动容器的滚动位置随之丢失 —— 重建前保存、重建后恢复。
@@ -1603,8 +1691,13 @@ void DeviceOptionsDock::update_view() {
   _channel_mode_indexs.clear();
   _dso_channel_list.clear();
 
-  if (_device_options_binding == nullptr)
+  if (_device_options_binding == nullptr) {
+    // 无设备实例：不要留下一个空容器（dock 只剩标题）。
+    show_no_device_placeholder();
+    if (scroll_area && scroll_pos >= 0)
+      scroll_area->verticalScrollBar()->setValue(scroll_pos);
     return;
+  }
 
   build_dynamic_panel();
 
@@ -1711,6 +1804,13 @@ void DeviceOptionsDock::update_widgets_status() {
 
 void DeviceOptionsDock::device_updated() {
   if (_device_agent->have_instance() == false) {
+    // update_view() 会先把 _sampling_settings_widget 从布局里摘出来再清空，
+    // 否则下面的 delete item->widget() 会把这个外部持有的控件一并删掉，
+    // 成员指针变悬空 —— 等设备恢复后 update_view() 再 removeWidget() 就 UAF。
+    if (_sampling_settings_widget) {
+      _container_lay->removeWidget(_sampling_settings_widget);
+      _sampling_settings_widget->setParent(nullptr);
+    }
     QLayoutItem *item;
     while ((item = _container_lay->takeAt(0)) != nullptr) {
       if (item->widget()) {
@@ -1729,6 +1829,7 @@ void DeviceOptionsDock::device_updated() {
       delete ptr;
     }
     _probe_options_binding_list.clear();
+    show_no_device_placeholder();
     return;
   }
 

@@ -303,11 +303,24 @@ GVariant* DeviceOptions::config_getter(int key)
 
 void DeviceOptions::config_setter(int key, GVariant* value)
 {
-const bool ok = _device_agent->set_config(key, value);
-if (ok && key == SR_CONF_NUM_LOGIC_CHANNELS && _session) {
-// SLogic packing changes active sr_channel objects; rebuild signal UI.
-_session->reload();
-}
+    if (key == SR_CONF_ADC_CHANNEL && _device_agent->get_work_mode() == ANALOG) {
+        if (!value || !g_variant_is_of_type(value, G_VARIANT_TYPE_UINT64) ||
+            !_device_agent->set_adc_channel(g_variant_get_uint64(value))) {
+            pxv_warn("Failed to select ADC input");
+            return;
+        }
+        if (_session) {
+            _session->apply_device_options();
+            _session->broadcast_async<interface::DeviceOptionsUpdated>({});
+        }
+        return;
+    }
+
+    const bool ok = _device_agent->set_config(key, value);
+    if (ok && key == SR_CONF_NUM_LOGIC_CHANNELS && _session) {
+        // SLogic packing changes active sr_channel objects; rebuild signal UI.
+        _session->reload();
+    }
 	/* 双向同步：DeviceOptionsDock 的"触发前采样比例"与 TriggerDock 的"触发位置"
 	 * 写的是同一个驱动键 SR_CONF_CAPTURE_RATIO。采集启动时
 	 * sync_trigger_to_libsigrok() 无条件用 Core TriggerConfig.trigger_pos()
