@@ -8,32 +8,35 @@ FPGA/IC吹水群：377248676
 --------------------------------------------------------------------------------
 
 PXView V1.6.9
-发布日期：2026年12月20日
+发布日期：2026年12月31日
 
-本次更新集中优化了注解去重、SPI 解码与波形绘制/测量的热路径性能，降低了发布版默认日志噪音，并修复了切换通道模式后通道显示不同步与点击模式按钮文字抖动的问题。
+本版改进了协议解码和通道布局，新增 AI 工具的 MCP 一键配置，并修复了数据记录仪单路 ADC、采集时间轴和文件回放的问题。
 
-【性能优化】
-* 注解去重表 AnnotationResTable::intern() 改为直接接收原始 char* 行数组与 hex，先用 UTF-8 字节拼接 key 查重（lower_bound + emplace_hint），仅在新建或弱引用失效时才构造不可变 AnnotationText 并转 QString；Annotation 新增按 srd_ann_item 直接构造并抽出 set_text()，RowData 批量落库去掉栈上 srd_proto_data 中转，减少批量解码时的临时 QString 与拷贝。
-* SPI C 解码器新增打包（packed）并行解码路径 spi_decode_packed()：无 CS、非 read_sample 时一次 c_fetch_packed_multi 取最多 16K 位，按机器字批量异或识别时钟边沿（__builtin_ctzll），逐位采样抽出 spi_sample_bit() 与逐样本路径共用；位注解文本改用编译期字符串常量替代 snprintf。
-* libsigrokdecode 的 c_wait() 复用相同引脚条件：新增 same_pin_conditions() 同时比较条件项与组边界（SKIP 每次重新开始），条件未变时直接 c_decoder_wait(di, NULL, ...) 复用 worker 已安装条件，避免每个样本重复配置等待条件。
-* Viewport::measure() 增加 LogicSignal::has_measure_data() 热路径守卫，未采集/未打开文件而无数据时直接跳过整轮 measure/edges/edge 调用（原实现每通道每帧、鼠标移动 60Hz 都走失败分支），结果状态与返回 false 一致。
+【新功能】
+* 新增 MCP 面板一键配置和还原，支持 Codex、Claude Code 等 AI 工具。
+* 新增左侧通道表头滚轮滚动，可快速浏览通道列表。
+
+【改进】
+* 支持独立拖动解码行，新建解码器默认按绑定通道归组。
+* 加快 SPI 解码和批量注解处理，减少空闲时的波形测量开销。
+* 改进回放状态的按钮提示，合并设备列表中的重复项。
+* 减少正式版运行时的重复日志。
 
 【问题修复】
-* 修复关闭重新打开后解码行总是掉到最底部：恢复流程 StoreSession::load_decoders 先创建 DecodeTrace（此时探针尚未恢复），首次 normalize 把解码行当“无锚点”排到末尾并写进布局模型，之后恢复探针与保存的 view_index hint 也不再生效；现新增 View::reanchor_decoders_from_stacks() 在 load_decoders 之后按栈上的 hint（有保存顺序则恢复原位置，否则清掉临时底部序号按绑定通道重新锚定）重排一次，并同步恢复解码行高度 hint。
-* 修复解码行表头通道号显示为 0 而不是绑定通道：DecodeTrace 构造时把解码器序号（首个恒为 0）写进 _index_list，静默/自动添加解码器、会话恢复或 MCP 绑定探针时未经过选项对话框的 set_index_list；现新增 sync_bound_channels()，构造时与每次绘制表头前从根解码器真实绑定的探针刷新通道号列表（排序去重，支持 0-7/0,3 形式）。
-* 修复毛刺滤波浮窗跨 DPI 时飘到屏幕顶部（只剩底部两行可见）：Windows 混合 DPI（2K 主屏 + 1080p 副屏）下 Qt 的屏幕几何原点与全局坐标口径不一致，原实现用 mapToGlobal + availableGeometry 钳制会算出负 Y；现改为在 View 局部逻辑坐标内钳制，并在显示前把弹窗绑定到宿主窗口当前屏幕、跨屏后重新贴回锚点，同时修正表头滚动时锚点未扣 vOffset 的偏移。新增 test_popup_position 回归用例（已双向验证）。
-* 左侧通道表头区域支持鼠标滚轮上下滚动通道列表（与右侧波形区滚轮缩放形成对照）：滚轮在表头空白/通道行处滚动列表，DSO/数学通道旋钮区域仍保留滚轮调档，Shift+滚轮行为不变。
-* 修复切换通道模式后数字通道仍显示旧数量（选 8 通道只剩 0/1）及点击模式单选按钮文字抖动：PXLogic 驱动 config_set(CHANNEL_MODE) 经 pxlogic_adjust_probes() 真正增删 sdi->channels，而 DeviceOptionsDock 原逻辑只刷新勾选态、不重建面板（该假设仅对 demo 成立）；现抽出 rebuild_channel_labels()/refresh_channel_grid()，通道数变化时只重建数字/模拟通道方块网格，不重建单选按钮组，既同步通道数又避免文字抖动。
-* 修复用户解码器导入的递归复制问题：改用 pv::path::CopyDirectory()，导入前校验 __init__.py 与 pd.py、目标同名目录已存在则提示，避免把用户目录自身递归拷入目标。
-
-【构建与工程】
-* RC 候选构建（dev 分支 push）暂不构建 macOS：macOS job 连续两次因分配不到 macos-15 runner 被取消，导致 build.yml 整轮失败、publish-rc 的 CD 门槛卡死；现 dev push 跳过 mac job（正式版 tag push、main/view_and_data 分支与手动 workflow_dispatch 仍照常构建 macOS），runner 供应恢复后去掉 if 里的 refs/heads/dev 排除即可恢复。
-* 发布版默认日志级别降为 WARN：未指定 -l 时不再把 info/dbg 启动/悬停/重绘诊断刷到终端，调试可用 -l 3/-l 4 显式打开。
-* 绘制/测量热路径日志降噪：rasterize_logic_channel、LogicSignal::paint_mid/measure/is_by_edge/edge、DsoSignal::paint_mid、Trace::get_index、ViewportInteraction 边沿导航、TitleBar::resizeEvent 等处把“无数据/采样率 0”这类预期状态的 pxv_warn 降级为受 PXV_VERBOSE_REPEAT_LOG 编译期开关控制的 pxv_dbg，并移除标题栏字体诊断日志。
-* 开发版本升至 1.6.9，CI 稳定版 tag 查询改用 REST API 并排除 RC；更新 libsigrok、pxview-docs 子模块指针。
+* 修复数据记录仪单路 ADC 通道选择及切换后的采集时间轴。
+* 修复回放文件显示错误设备，以及切换设备失败后状态异常。
+* 修复少数通道启用时逻辑采集出现交替毛刺、样本数错误的问题。
+* 修复采集中设备热插拔触发列表刷新，导致当前采集被打断的问题。
+* 修复停止采集时偶发卡住，以及并发解码时偶发崩溃的问题。
+* 修复部分通道导出 CSV 或 VCD 时数据错位或崩溃的问题。
+* 修复载入配置后通道名称、颜色、触发和模拟参数未恢复的问题。
+* 修复解码行重开后位置丢失、表头通道号错误及并行解码误绑信号。
+* 修复切换通道模式后通道数量显示错误，以及模式按钮文字抖动。
+* 修复混合缩放比例的屏幕上毛刺滤波弹窗位置偏移。
+* 修复导入用户解码器时异常复制目录的问题。
 
 【测试与 CI】
-* 新增用户解码器导入回归测试（test_user_decoder_import.cpp），覆盖递归复制防护与导入校验。
+* 新增采集期间设备热插拔、轨道排序和用户解码器导入回归测试。
 
 PXView V1.6.8
 发布日期：待定
