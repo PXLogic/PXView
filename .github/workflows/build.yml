@@ -658,7 +658,7 @@ jobs:
         # GitHub-hosted runners.
         arch: [ARM64]
     # macos-14 runner 于 2026-11-02 退役,迁移到 macos-15 (仍为 arm64)
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       # ccache 由 Configure CMake 的 CMAKE_*_COMPILER_LAUNCHER 启用。
       # 这四项与 Linux/Windows job 逐项一致；各项「已证实 / 仅消除误伤」的区分、
