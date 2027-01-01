@@ -742,8 +742,13 @@ bool StoreSession::meta_gen(data::Snapshot *snapshot, std::string &str)
         for (l = _session->get_device()->get_channels(); l; l = l->next) {
             probe = (struct sr_channel *)l->data;
             if (probe->enabled && probe->type == SR_CHANNEL_LOGIC
-                && logic_snapshot->has_data(probe->index))
-                to_save_probes++;
+                && logic_snapshot->has_data(probe->index)) {
+                // header 中的 probeN 使用物理通道号，可能非连续（例如只启用通道 1/3）；
+                // total probes 必须覆盖到最大通道号，否则加载端按 0..total-1
+                // 创建通道时会缺少高位通道，旧版加载器也会直接拒绝文件。
+                if (probe->index >= static_cast<int>(to_save_probes))
+                    to_save_probes = static_cast<uint16_t>(probe->index + 1);
+            }
         }
 
         int block_count = logic_snapshot->get_block_num();
